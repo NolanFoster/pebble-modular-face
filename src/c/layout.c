@@ -19,6 +19,91 @@ uint8_t next_flick_page(uint8_t current_page, FlickMode mode) {
   return (uint8_t)((current_page + 1) % PAGE_COUNT);
 }
 
+static int iabs16(int v) {
+  return (v < 0) ? -v : v;
+}
+
+void gesture_state_reset(GestureState *st) {
+  if (!st) return;
+  memset(st, 0, sizeof(*st));
+}
+
+bool gesture_process_sample(GestureState *st, PageTrigger trigger, TriggerSens sens,
+                            int16_t x, int16_t y, int16_t z, bool did_vibrate,
+                            uint64_t timestamp_ms) {
+  if (!st || (trigger != TRIGGER_SOFT_TAP && trigger != TRIGGER_GENTLE_TILT)) {
+    return false;
+  }
+
+  if (did_vibrate) {
+    st->initialized = true;
+    st->prev_x = x;
+    st->prev_y = y;
+    st->prev_z = z;
+    st->tilt_state = 0;
+    if (timestamp_ms + 500 > st->cooldown_until_ms) {
+      st->cooldown_until_ms = timestamp_ms + 500;
+    }
+    return false;
+  }
+
+  if (!st->initialized) {
+    st->initialized = true;
+    st->prev_x = x;
+    st->prev_y = y;
+    st->prev_z = z;
+    st->tilt_state = (z <= -650 && iabs16(x) < 420 && iabs16(y) < 420) ? 1 : 0;
+    return false;
+  }
+
+  int dx = iabs16((int)x - (int)st->prev_x);
+  int dy = iabs16((int)y - (int)st->prev_y);
+  int dz = iabs16((int)z - (int)st->prev_z);
+  st->prev_x = x;
+  st->prev_y = y;
+  st->prev_z = z;
+
+  if (timestamp_ms < st->cooldown_until_ms) {
+    return false;
+  }
+
+  if (trigger == TRIGGER_SOFT_TAP) {
+    int th = (sens == SENS_LIGHT) ? 260 : (sens == SENS_FIRM) ? 600 : 400;
+    if (dz >= th || (dx >= th + 80 && dy < th)) {
+      st->cooldown_until_ms = timestamp_ms + 700;
+      return true;
+    }
+    return false;
+  }
+
+  // TRIGGER_GENTLE_TILT: smooth LEVEL -> TILTED -> LEVEL roll
+  int tilt_xy = (sens == SENS_LIGHT) ? 420 : (sens == SENS_FIRM) ? 720 : 580;
+  int tilt_z  = (sens == SENS_LIGHT) ? -620 : (sens == SENS_FIRM) ? -350 : -500;
+  bool is_level = (z <= -680 && iabs16(x) < 420 && iabs16(y) < 420);
+  bool is_tilted = (iabs16(x) >= tilt_xy || iabs16(y) >= tilt_xy || z > tilt_z);
+
+  if (st->tilt_state == 0) {
+    if (is_level) st->tilt_state = 1;
+  } else if (st->tilt_state == 1) {
+    if (is_tilted) {
+      st->tilt_state = 2;
+      st->tilt_start_ms = timestamp_ms;
+    }
+  } else {
+    uint64_t dt = (timestamp_ms >= st->tilt_start_ms) ? (timestamp_ms - st->tilt_start_ms) : 0;
+    if (dt > 2000) {
+      st->tilt_state = is_level ? 1 : 0;
+    } else if (is_level) {
+      st->tilt_state = 1;
+      if (dt >= 150) {
+        st->cooldown_until_ms = timestamp_ms + 900;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayout layout) {
   FaceGeometry g;
   memset(&g, 0, sizeof(g));

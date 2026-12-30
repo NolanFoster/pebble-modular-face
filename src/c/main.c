@@ -4,7 +4,7 @@
 #define PERSIST_KEY_CFG    1
 #define PERSIST_KEY_PAGE0  2
 #define PERSIST_KEY_PAGE1  3
-#define PERSIST_VERSION    3
+#define PERSIST_VERSION    4
 #define ICON_SIZE_MAX      48
 #define FLICK_RETURN_MS    10000
 
@@ -14,6 +14,8 @@ typedef struct {
   uint8_t layout;
   uint8_t date_fmt;
   uint8_t flick_mode;
+  uint8_t page_trigger;
+  uint8_t trigger_sens;
   uint8_t slot_modes[SLOT_COUNT];
   uint8_t slot_styles[SLOT_COUNT];
 } PersistConfig;
@@ -21,19 +23,22 @@ typedef struct {
 _Static_assert(sizeof(PersistConfig) <= PERSIST_DATA_MAX_LENGTH, "PersistConfig exceeds 256B limit");
 _Static_assert(sizeof(SlotData) * SLOTS_PER_PAGE <= PERSIST_DATA_MAX_LENGTH, "SlotData page exceeds 256B limit");
 
-static Window   *s_window;
-static Layer    *s_canvas;
-static GFont     s_time_font;
-static GBitmap  *s_slot_bitmaps[SLOT_COUNT];
-static uint8_t   s_slot_mono[SLOT_COUNT];
+static Window      *s_window;
+static Layer       *s_canvas;
+static GFont        s_time_font;
+static GBitmap     *s_slot_bitmaps[SLOT_COUNT];
+static uint8_t      s_slot_mono[SLOT_COUNT];
 
-static uint8_t   s_theme      = THEME_OBSIDIAN;
-static uint8_t   s_layout     = LAYOUT_BENTO;
-static uint8_t   s_date_fmt   = 0;
-static uint8_t   s_flick_mode = FLICK_AUTO_RETURN;
-static uint8_t   s_page       = 0;
-static AppTimer *s_page_timer = NULL;
-static bool      s_tap_subscribed = false;
+static uint8_t      s_theme             = THEME_OBSIDIAN;
+static uint8_t      s_layout            = LAYOUT_BENTO;
+static uint8_t      s_date_fmt          = 0;
+static uint8_t      s_flick_mode        = FLICK_AUTO_RETURN;
+static uint8_t      s_page_trigger      = TRIGGER_SOFT_TAP;
+static uint8_t      s_trigger_sens      = SENS_MEDIUM;
+static uint8_t      s_active_accel_mode = TRIGGER_OFF;
+static uint8_t      s_page              = 0;
+static AppTimer    *s_page_timer        = NULL;
+static GestureState s_gesture;
 
 static uint8_t   s_slot_modes[SLOT_COUNT] = {
   SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN,
@@ -165,6 +170,8 @@ static void save_state(void) {
     .layout = s_layout,
     .date_fmt = s_date_fmt,
     .flick_mode = s_flick_mode,
+    .page_trigger = s_page_trigger,
+    .trigger_sens = s_trigger_sens,
   };
   memcpy(pc.slot_modes, s_slot_modes, sizeof(s_slot_modes));
   memcpy(pc.slot_styles, s_slot_styles, sizeof(s_slot_styles));
@@ -180,10 +187,12 @@ static void load_state(void) {
   PersistConfig pc;
   if (persist_read_data(PERSIST_KEY_CFG, &pc, sizeof(pc)) == (int)sizeof(pc) &&
       pc.version == PERSIST_VERSION) {
-    s_theme      = clamp_enum(pc.theme, THEME_MAX, THEME_OBSIDIAN);
-    s_layout     = clamp_enum(pc.layout, LAYOUT_MAX, LAYOUT_BENTO);
-    s_date_fmt   = clamp_enum(pc.date_fmt, 2, 0);
-    s_flick_mode = clamp_enum(pc.flick_mode, FLICK_MODE_MAX, FLICK_AUTO_RETURN);
+    s_theme        = clamp_enum(pc.theme, THEME_MAX, THEME_OBSIDIAN);
+    s_layout       = clamp_enum(pc.layout, LAYOUT_MAX, LAYOUT_BENTO);
+    s_date_fmt     = clamp_enum(pc.date_fmt, 2, 0);
+    s_flick_mode   = clamp_enum(pc.flick_mode, FLICK_MODE_MAX, FLICK_AUTO_RETURN);
+    s_page_trigger = clamp_enum(pc.page_trigger, PAGE_TRIGGER_MAX, TRIGGER_SOFT_TAP);
+    s_trigger_sens = clamp_enum(pc.trigger_sens, TRIGGER_SENS_MAX, SENS_MEDIUM);
     for (int i = 0; i < SLOT_COUNT; i++) {
       s_slot_modes[i]  = clamp_enum(pc.slot_modes[i], SLOT_MODE_MAX, SLOT_AUTO_PLUGIN);
       s_slot_styles[i] = clamp_enum(pc.slot_styles[i], SLOT_STYLE_MAX, SLOT_STYLE_AUTO);
@@ -630,6 +639,10 @@ static void draw_big_digit_row(GContext *ctx, int screen_w, int y,
   }
 }
 
+static bool paging_enabled(void) {
+  return s_page_trigger != TRIGGER_OFF;
+}
+
 static void draw_full_screen_time(GContext *ctx, int w, int h, bool is_round,
                                   const char *hh, const char *mm,
                                   const ThemePalette *pal) {
@@ -637,7 +650,7 @@ static void draw_full_screen_time(GContext *ctx, int w, int h, bool is_round,
   draw_big_digit_row(ctx, w, fg.top_y, &fg, hh, pal->fg, pal->bg);
   draw_big_digit_row(ctx, w, fg.top_y + fg.digit_h + fg.gap_y, &fg, mm, pal->date, pal->bg);
 
-  if (s_flick_mode != FLICK_OFF) {
+  if (paging_enabled()) {
     draw_page_indicator(ctx, w / 2, fg.indicator_y, s_page, pal);
   }
 }
@@ -703,15 +716,15 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
 
   if (geo.quick_view) return;
 
-  // Subtle page indicator (when wrist-flick paging is enabled) or accent bar
+  // Subtle page indicator (when paging is enabled) or accent bar
   if (s_layout == LAYOUT_HAIRLINE) {
     int pad = is_round ? 22 : (compact ? 6 : 8);
     graphics_context_set_fill_color(ctx, pal.rule);
     graphics_fill_rect(ctx, GRect(pad, geo.rule_y, full.size.w - pad * 2, 1), 0, GCornerNone);
-    if (s_flick_mode != FLICK_OFF) {
+    if (paging_enabled()) {
       draw_page_indicator(ctx, full.size.w / 2, geo.rule_y - 6, s_page, &pal);
     }
-  } else if (s_flick_mode != FLICK_OFF) {
+  } else if (paging_enabled()) {
     draw_page_indicator(ctx, full.size.w / 2, geo.slots[1].y - 6, s_page, &pal);
   } else if (s_layout == LAYOUT_BENTO) {
     int bw = full.size.w / 6;
@@ -755,33 +768,76 @@ static void page_return_timer_cb(void *ctx) {
   }
 }
 
-static void accel_tap_handler(AccelAxisType axis, int32_t direction) {
-  (void)axis;
-  (void)direction;
-  if (s_flick_mode == FLICK_OFF) return;
+static void advance_page(bool allow_auto_return) {
+  if (!paging_enabled()) return;
   cancel_page_timer();
-  s_page = next_flick_page(s_page, (FlickMode)s_flick_mode);
-  if (s_page != PAGE_SLOTS_1 && s_flick_mode == FLICK_AUTO_RETURN) {
+  s_page = next_flick_page(s_page, FLICK_TOGGLE);
+  if (allow_auto_return && s_page != PAGE_SLOTS_1 && s_flick_mode == FLICK_AUTO_RETURN) {
     s_page_timer = app_timer_register(FLICK_RETURN_MS, page_return_timer_cb, NULL);
   }
   if (s_canvas) layer_mark_dirty(s_canvas);
 }
 
-static void sync_tap_subscription(void) {
-  if (s_flick_mode != FLICK_OFF && !s_tap_subscribed) {
-    accel_tap_service_subscribe(accel_tap_handler);
-    s_tap_subscribed = true;
-  } else if (s_flick_mode == FLICK_OFF && s_tap_subscribed) {
-    accel_tap_service_unsubscribe();
-    s_tap_subscribed = false;
+static void accel_tap_handler(AccelAxisType axis, int32_t direction) {
+  (void)axis;
+  (void)direction;
+  advance_page(true);
+}
+
+static void accel_data_handler(AccelData *data, uint32_t num_samples) {
+  for (uint32_t i = 0; i < num_samples; i++) {
+    if (gesture_process_sample(&s_gesture, (PageTrigger)s_page_trigger,
+                               (TriggerSens)s_trigger_sens,
+                               data[i].x, data[i].y, data[i].z,
+                               data[i].did_vibrate, data[i].timestamp)) {
+      advance_page(true);
+      break;
+    }
+  }
+}
+
+static void sync_trigger_subscription(void) {
+  uint8_t desired = (s_page_trigger == TRIGGER_SOFT_TAP ||
+                     s_page_trigger == TRIGGER_GENTLE_TILT ||
+                     s_page_trigger == TRIGGER_HARDWARE_FLICK)
+                      ? s_page_trigger
+                      : TRIGGER_OFF;
+
+  if (desired != s_active_accel_mode) {
+    if (s_active_accel_mode == TRIGGER_HARDWARE_FLICK) {
+      accel_tap_service_unsubscribe();
+    } else if (s_active_accel_mode == TRIGGER_SOFT_TAP ||
+               s_active_accel_mode == TRIGGER_GENTLE_TILT) {
+      accel_data_service_unsubscribe();
+    }
+    s_active_accel_mode = desired;
+    gesture_state_reset(&s_gesture);
+
+    if (desired == TRIGGER_SOFT_TAP) {
+      accel_data_service_subscribe(5, accel_data_handler);
+      accel_service_set_sampling_rate(ACCEL_SAMPLING_25HZ);
+    } else if (desired == TRIGGER_GENTLE_TILT) {
+      accel_data_service_subscribe(5, accel_data_handler);
+      accel_service_set_sampling_rate(ACCEL_SAMPLING_10HZ);
+    } else if (desired == TRIGGER_HARDWARE_FLICK) {
+      accel_tap_service_subscribe(accel_tap_handler);
+    }
+  }
+
+  if (!paging_enabled()) {
     cancel_page_timer();
-    s_page = 0;
+    s_page = PAGE_SLOTS_1;
+  } else if (s_page_trigger == TRIGGER_AUTO_CYCLE) {
+    cancel_page_timer();
   }
 }
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   s_now = *tick_time;
   refresh_health();
+  if (s_page_trigger == TRIGGER_AUTO_CYCLE) {
+    advance_page(false);
+  }
   if (s_canvas) layer_mark_dirty(s_canvas);
 }
 
@@ -877,10 +933,31 @@ static void inbox_received(DictionaryIterator *it, void *ctx) {
   if ((t = dict_find(it, MESSAGE_KEY_THEME)))       { s_theme = clamp_enum(t->value->int32, THEME_MAX, THEME_OBSIDIAN); dirty = true; }
   if ((t = dict_find(it, MESSAGE_KEY_LAYOUT)))      { s_layout = clamp_enum(t->value->int32, LAYOUT_MAX, LAYOUT_BENTO); dirty = true; }
   if ((t = dict_find(it, MESSAGE_KEY_DATE_FMT)))    { s_date_fmt = clamp_enum(t->value->int32, 2, 0); dirty = true; }
-  if ((t = dict_find(it, MESSAGE_KEY_FLICK_MODE)))  {
-    s_flick_mode = clamp_enum(t->value->int32, FLICK_MODE_MAX, FLICK_AUTO_RETURN);
-    sync_tap_subscription();
+  bool trigger_dirty = false;
+  Tuple *pt_t = dict_find(it, MESSAGE_KEY_PAGE_TRIGGER);
+  Tuple *ts_t = dict_find(it, MESSAGE_KEY_TRIGGER_SENS);
+  Tuple *fm_t = dict_find(it, MESSAGE_KEY_FLICK_MODE);
+
+  if (pt_t) {
+    s_page_trigger = clamp_enum(pt_t->value->int32, PAGE_TRIGGER_MAX, TRIGGER_SOFT_TAP);
+    trigger_dirty = true;
     dirty = true;
+  }
+  if (ts_t) {
+    s_trigger_sens = clamp_enum(ts_t->value->int32, TRIGGER_SENS_MAX, SENS_MEDIUM);
+    gesture_state_reset(&s_gesture);
+    dirty = true;
+  }
+  if (fm_t) {
+    s_flick_mode = clamp_enum(fm_t->value->int32, FLICK_MODE_MAX, FLICK_AUTO_RETURN);
+    if (!pt_t && s_flick_mode == FLICK_OFF) {
+      s_page_trigger = TRIGGER_OFF;
+    }
+    trigger_dirty = true;
+    dirty = true;
+  }
+  if (trigger_dirty) {
+    sync_trigger_subscription();
   }
 
   if ((t = dict_find(it, MESSAGE_KEY_SLOT0_MODE)))  { s_slot_modes[0] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
@@ -957,7 +1034,7 @@ static void init(void) {
   connection_service_subscribe((ConnectionHandlers){
     .pebble_app_connection_handler = bt_handler,
   });
-  sync_tap_subscription();
+  sync_trigger_subscription();
 
   app_message_register_inbox_received(inbox_received);
   app_message_open(app_message_inbox_size_maximum(), 64);
@@ -965,10 +1042,8 @@ static void init(void) {
 
 static void deinit(void) {
   cancel_page_timer();
-  if (s_tap_subscribed) {
-    accel_tap_service_unsubscribe();
-    s_tap_subscribed = false;
-  }
+  s_page_trigger = TRIGGER_OFF;
+  sync_trigger_subscription();
   tick_timer_service_unsubscribe();
   battery_state_service_unsubscribe();
   connection_service_unsubscribe();

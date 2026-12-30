@@ -49,6 +49,32 @@ typedef enum {
 #define FLICK_MODE_MAX FLICK_OFF
 
 typedef enum {
+  TRIGGER_SOFT_TAP       = 0, // gentle finger tap on glass or bezel (25Hz accel)
+  TRIGGER_GENTLE_TILT    = 1, // smooth wrist roll level -> tilted -> level (10Hz accel)
+  TRIGGER_AUTO_CYCLE     = 2, // auto-advance every minute (zero accel)
+  TRIGGER_HARDWARE_FLICK = 3, // Pebble native accel_tap_service
+  TRIGGER_OFF            = 4, // paging disabled (single page)
+} PageTrigger;
+#define PAGE_TRIGGER_MAX TRIGGER_OFF
+
+typedef enum {
+  SENS_LIGHT  = 0,
+  SENS_MEDIUM = 1,
+  SENS_FIRM   = 2,
+} TriggerSens;
+#define TRIGGER_SENS_MAX SENS_FIRM
+
+typedef struct {
+  bool     initialized;
+  int16_t  prev_x;
+  int16_t  prev_y;
+  int16_t  prev_z;
+  uint8_t  tilt_state;        // 0=init/unknown, 1=level, 2=tilted
+  uint64_t tilt_start_ms;
+  uint64_t cooldown_until_ms;
+} GestureState;
+
+typedef enum {
   SLOT_STYLE_AUTO = 0, // smart: plugin icon/image when visual, else value/text
   SLOT_STYLE_ICON = 1, // prefer plugin icon/image, or crisp built-in vector icon
   SLOT_STYLE_TEXT = 2, // always show text/value
@@ -90,6 +116,11 @@ typedef struct {
 
 uint8_t clamp_enum(int val, uint8_t max_val, uint8_t fallback);
 uint8_t next_flick_page(uint8_t current_page, FlickMode mode);
+
+void gesture_state_reset(GestureState *st);
+bool gesture_process_sample(GestureState *st, PageTrigger trigger, TriggerSens sens,
+                            int16_t x, int16_t y, int16_t z, bool did_vibrate,
+                            uint64_t timestamp_ms);
 
 FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayout layout);
 FullClockGeometry compute_full_clock_geometry(int w, int h, bool is_round);

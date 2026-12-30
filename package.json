@@ -35,6 +35,8 @@
       "LAYOUT",
       "DATE_FMT",
       "FLICK_MODE",
+      "PAGE_TRIGGER",
+      "TRIGGER_SENS",
       "SLOT0_MODE",
       "SLOT1_MODE",
       "SLOT2_MODE",

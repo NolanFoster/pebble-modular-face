@@ -30,6 +30,73 @@ void test_next_flick_page(void) {
   TEST_ASSERT_EQUAL_UINT8(PAGE_SLOTS_1, next_flick_page(99, FLICK_AUTO_RETURN));
 }
 
+void test_gesture_soft_tap(void) {
+  GestureState st;
+
+  // Light sensitivity triggers on 260 mG Z impulse; Medium requires 400 mG
+  gesture_state_reset(&st);
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_LIGHT, 0, 0, -1000, false, 100));
+  TEST_ASSERT_TRUE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_LIGHT, 0, 0, -720, false, 140));
+  // Cooldown prevents double trigger within 700 ms
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_LIGHT, 0, 0, -1200, false, 400));
+  TEST_ASSERT_TRUE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_LIGHT, 0, 0, -600, false, 900));
+
+  // Medium rejects 280 mG, accepts 420 mG
+  gesture_state_reset(&st);
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_MEDIUM, 0, 0, -1000, false, 100));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_MEDIUM, 0, 0, -720, false, 140));
+  TEST_ASSERT_TRUE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_MEDIUM, 0, 0, -300, false, 180));
+
+  // Firm rejects 450 mG, accepts 650 mG
+  gesture_state_reset(&st);
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_FIRM, 0, 0, -1000, false, 100));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_FIRM, 0, 0, -550, false, 140));
+  TEST_ASSERT_TRUE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_FIRM, 0, 0, 100, false, 180));
+
+  // X-axis side-bezel tap triggers when Y delta stays calm
+  gesture_state_reset(&st);
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_MEDIUM, 0, 0, -1000, false, 100));
+  TEST_ASSERT_TRUE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_MEDIUM, 500, 40, -980, false, 140));
+
+  // Vibration sample is ignored and pushes cooldown
+  gesture_state_reset(&st);
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_LIGHT, 0, 0, -1000, false, 100));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_LIGHT, 0, 0, 0, true, 140));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_SOFT_TAP, SENS_LIGHT, 0, 0, -900, false, 300));
+}
+
+void test_gesture_gentle_tilt(void) {
+  GestureState st;
+
+  // Smooth LEVEL -> TILTED -> LEVEL over 600 ms triggers once
+  gesture_state_reset(&st);
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_MEDIUM, 0, 0, -980, false, 1000));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_MEDIUM, 650, 0, -450, false, 1300));
+  TEST_ASSERT_TRUE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_MEDIUM, 100, 0, -950, false, 1600));
+
+  // Cooldown suppresses immediate repeat within 900 ms
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_MEDIUM, 650, 0, -450, false, 1800));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_MEDIUM, 100, 0, -950, false, 2000));
+
+  // Timeout (> 2000 ms) does not trigger when arm returns down later
+  gesture_state_reset(&st);
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_LIGHT, 0, 0, -980, false, 1000));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_LIGHT, 500, 0, -550, false, 1200));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_LIGHT, 0, 0, -980, false, 3500));
+
+  // Firm ignores mild tilt (480) that Light accepts
+  gesture_state_reset(&st);
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_FIRM, 0, 0, -980, false, 1000));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_FIRM, 480, 0, -550, false, 1200));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_FIRM, 0, 0, -980, false, 1500));
+
+  // Vibration resets tilt state safely
+  gesture_state_reset(&st);
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_LIGHT, 0, 0, -980, false, 1000));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_LIGHT, 500, 0, -550, false, 1200));
+  TEST_ASSERT_FALSE(gesture_process_sample(&st, TRIGGER_GENTLE_TILT, SENS_LIGHT, 0, 0, -980, true, 1500));
+}
+
 void test_compute_full_clock_geometry(void) {
   // Basalt/Diorite/Flint (144x168 rect)
   FullClockGeometry ba = compute_full_clock_geometry(144, 168, false);
@@ -201,6 +268,8 @@ int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_clamp_enum);
   RUN_TEST(test_next_flick_page);
+  RUN_TEST(test_gesture_soft_tap);
+  RUN_TEST(test_gesture_gentle_tilt);
   RUN_TEST(test_compute_full_clock_geometry);
   RUN_TEST(test_compute_face_geometry_emery_and_round);
   RUN_TEST(test_fmt_date_and_steps);

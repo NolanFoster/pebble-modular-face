@@ -14,10 +14,12 @@ function defaultSlot() {
 }
 
 var DEFAULT_CONFIG = {
-  theme: 0,     // 0=Obsidian Blue, 1=Ultra Orange, 2=Tesla Crimson, 3=Daylight Paper
-  layout: 0,    // 0=Bento Pill Tiles, 1=Circular Gauges, 2=Swiss Hairline
-  dateFmt: 0,   // 0=TUE · DEC 30, 1=DEC 30, 2=30 DEC
-  flickMode: 0, // 0=Auto-return 10s, 1=Toggle, 2=Off
+  theme: 0,       // 0=Obsidian Blue, 1=Ultra Orange, 2=Tesla Crimson, 3=Daylight Paper
+  layout: 0,      // 0=Bento Pill Tiles, 1=Circular Gauges, 2=Swiss Hairline
+  dateFmt: 0,     // 0=TUE · DEC 30, 1=DEC 30, 2=30 DEC
+  flickMode: 0,   // 0=Auto-return 10s, 1=Stay on page, (legacy 2=Off)
+  pageTrigger: 0, // 0=Soft Finger Tap, 1=Gentle Wrist Tilt, 2=Auto-Cycle, 3=Hardware Flick, 4=Off
+  triggerSens: 1, // 0=Light, 1=Medium, 2=Firm
   slots: [
     defaultSlot(), defaultSlot(), defaultSlot(),
     defaultSlot(), defaultSlot(), defaultSlot()
@@ -63,11 +65,22 @@ function getConfig() {
         label: String(s.label || '').slice(0, 10).toUpperCase()
       });
     }
+    var parsedFlick = Math.max(0, Math.min(2, parseInt(raw.flickMode, 10) || 0));
+    var hasTrigger = raw.pageTrigger !== undefined && raw.pageTrigger !== null;
+    var parsedTrigger = hasTrigger
+      ? Math.max(0, Math.min(4, parseInt(raw.pageTrigger, 10) || 0))
+      : (parsedFlick === 2 ? 4 : 0);
+    var hasSens = raw.triggerSens !== undefined && raw.triggerSens !== null;
+    var parsedSens = hasSens
+      ? Math.max(0, Math.min(2, parseInt(raw.triggerSens, 10) || 0))
+      : 1;
     return {
       theme: Math.max(0, Math.min(3, parseInt(raw.theme, 10) || 0)),
       layout: Math.max(0, Math.min(2, parseInt(raw.layout, 10) || 0)),
       dateFmt: Math.max(0, Math.min(2, parseInt(raw.dateFmt, 10) || 0)),
-      flickMode: Math.max(0, Math.min(2, parseInt(raw.flickMode, 10) || 0)),
+      flickMode: parsedFlick,
+      pageTrigger: parsedTrigger,
+      triggerSens: parsedSens,
       slots: slots
     };
   } catch (e) {
@@ -411,7 +424,9 @@ function sendConfigToWatch(cfg) {
     THEME: cfg.theme,
     LAYOUT: cfg.layout,
     DATE_FMT: cfg.dateFmt,
-    FLICK_MODE: cfg.flickMode
+    FLICK_MODE: cfg.flickMode,
+    PAGE_TRIGGER: cfg.pageTrigger,
+    TRIGGER_SENS: cfg.triggerSens
   };
   for (var i = 0; i < SLOT_COUNT; i++) {
     dict['SLOT' + i + '_MODE'] = cfg.slots[i].mode;
@@ -498,7 +513,7 @@ function startSubscriptions() {
   sentPixels = ['', '', '', '', '', ''];
   if (typeof Pebble === 'undefined' || typeof Pebble.subscribeToSource !== 'function') return;
   var cfg = getConfig();
-  var activeCount = (cfg.flickMode === 2) ? SLOTS_PER_PAGE : SLOT_COUNT;
+  var activeCount = (cfg.pageTrigger === 4) ? SLOTS_PER_PAGE : SLOT_COUNT;
   var needsAutoPrefs = false;
 
   for (var idx = 0; idx < activeCount; idx++) {
@@ -597,17 +612,34 @@ function buildConfigHtml(cfg, plugins) {
     '</style></head><body><div class="wrap">' +
     '<h1>Modular Bento</h1>' +
     '<p class="sub">Extra-tall Antonio + Manifest v2 Plugin Complications</p>' +
-    '<label>Wrist Flick</label>' +
-    '<select id="flickmode">' +
-      '<option value="0"' + (cfg.flickMode === 0 ? ' selected' : '') + '>Page 2 + Full-Screen Clock · Auto-return 10s (Default)</option>' +
-      '<option value="1"' + (cfg.flickMode === 1 ? ' selected' : '') + '>Page 2 + Full-Screen Clock · Toggle / Stay</option>' +
-      '<option value="2"' + (cfg.flickMode === 2 ? ' selected' : '') + '>Off (Single Page)</option>' +
+    '<label>Page Switching Trigger</label>' +
+    '<select id="pagetrigger">' +
+      '<option value="0"' + (cfg.pageTrigger === 0 ? ' selected' : '') + '>Soft Finger Tap on Watch (Default)</option>' +
+      '<option value="1"' + (cfg.pageTrigger === 1 ? ' selected' : '') + '>Gentle Wrist Tilt (No Snapping)</option>' +
+      '<option value="2"' + (cfg.pageTrigger === 2 ? ' selected' : '') + '>Auto-Cycle Every Minute (Zero Motion)</option>' +
+      '<option value="3"' + (cfg.pageTrigger === 3 ? ' selected' : '') + '>Hardware Flick (Pebble Native)</option>' +
+      '<option value="4"' + (cfg.pageTrigger === 4 ? ' selected' : '') + '>Off (Single Page)</option>' +
     '</select>' +
+    '<div id="senswrap">' +
+      '<label>Trigger Sensitivity</label>' +
+      '<select id="triggersens">' +
+        '<option value="0"' + (cfg.triggerSens === 0 ? ' selected' : '') + '>Light</option>' +
+        '<option value="1"' + (cfg.triggerSens === 1 ? ' selected' : '') + '>Medium (Default)</option>' +
+        '<option value="2"' + (cfg.triggerSens === 2 ? ' selected' : '') + '>Firm</option>' +
+      '</select>' +
+    '</div>' +
+    '<div id="behavwrap">' +
+      '<label>After Switching Pages</label>' +
+      '<select id="flickmode">' +
+        '<option value="0"' + (cfg.flickMode === 0 ? ' selected' : '') + '>Auto-return to Page 1 after 10s (Default)</option>' +
+        '<option value="1"' + (cfg.flickMode === 1 ? ' selected' : '') + '>Stay on page until next trigger</option>' +
+      '</select>' +
+    '</div>' +
     '<div class="sec">Page 1 (Default)</div>' +
     slotCard(0, 'Left Slot') +
     slotCard(1, 'Center Slot') +
     slotCard(2, 'Right Slot') +
-    '<div class="sec" id="p2head">Page 2 (Wrist Flick)</div>' +
+    '<div class="sec" id="p2head">Page 2 (Extra Complications)</div>' +
     '<div id="p2wrap">' +
     slotCard(3, 'Left Slot') +
     slotCard(4, 'Center Slot') +
@@ -646,10 +678,10 @@ function buildConfigHtml(cfg, plugins) {
     'Object.keys(BUILTINS).forEach(function(k){var v="mode:"+k;var txt=(k==="0")?("Auto (Pebble Complication #"+(i+1)+")"):BUILTINS[k];addOpt(sel,v,txt,cur===v);});' +
     'PLUGINS.forEach(function(p){addOpt(sel,p.v,p.t,cur===p.v);});' +
     'var st=document.getElementById("style"+i);Object.keys(STYLES).forEach(function(sk){var sn=parseInt(sk,10);addOpt(st,String(sn),STYLES[sk],CUR_STYLES[i]===sn);});}}' +
-    'function syncP2(){var off=document.getElementById("flickmode").value==="2";document.getElementById("p2head").style.display=off?"none":"block";document.getElementById("p2wrap").style.display=off?"none":"block";}' +
-    'document.getElementById("flickmode").addEventListener("change",syncP2);populate();syncP2();' +
+    'function syncTriggerUi(){var t=parseInt(document.getElementById("pagetrigger").value,10);var off=t===4;var usesSens=t===0||t===1;var usesBehav=t===0||t===1||t===3;document.getElementById("senswrap").style.display=usesSens?"block":"none";document.getElementById("behavwrap").style.display=usesBehav?"block":"none";document.getElementById("p2head").style.display=off?"none":"block";document.getElementById("p2wrap").style.display=off?"none":"block";}' +
+    'document.getElementById("pagetrigger").addEventListener("change",syncTriggerUi);populate();syncTriggerUi();' +
     'function parseSlot(idx){var v=document.getElementById("slot"+idx).value;var st=parseInt(document.getElementById("style"+idx).value,10)||0;if(v.indexOf("plugin:")===0){var p=v.slice(7).split("|");return {mode:0,style:st,category:p[0],item:p[1],property:p[2]||"",index:0,label:p[3]||""};}return {mode:parseInt(v.slice(5),10)||0,style:st,category:"",item:"",property:"",index:0,label:""};}' +
-    'function save(){var slots=[];for(var i=0;i<' + SLOT_COUNT + ';i++)slots.push(parseSlot(i));var out={theme:parseInt(document.getElementById("theme").value,10)||0,layout:parseInt(document.getElementById("layout").value,10)||0,dateFmt:parseInt(document.getElementById("datefmt").value,10)||0,flickMode:parseInt(document.getElementById("flickmode").value,10)||0,slots:slots};var rt=(location.href.match(/[?&]return_to=([^&#]*)/)||[])[1];var base=rt?decodeURIComponent(rt):"pebblejs://close#";location.href=base+encodeURIComponent(JSON.stringify(out));}' +
+    'function save(){var slots=[];for(var i=0;i<' + SLOT_COUNT + ';i++)slots.push(parseSlot(i));var out={theme:parseInt(document.getElementById("theme").value,10)||0,layout:parseInt(document.getElementById("layout").value,10)||0,dateFmt:parseInt(document.getElementById("datefmt").value,10)||0,flickMode:parseInt(document.getElementById("flickmode").value,10)||0,pageTrigger:parseInt(document.getElementById("pagetrigger").value,10)||0,triggerSens:parseInt(document.getElementById("triggersens").value,10)||0,slots:slots};var rt=(location.href.match(/[?&]return_to=([^&#]*)/)||[])[1];var base=rt?decodeURIComponent(rt):"pebblejs://close#";location.href=base+encodeURIComponent(JSON.stringify(out));}' +
     '</scr' + 'ipt></body></html>';
 }
 

@@ -12,13 +12,15 @@ function load(storage, extraPebble) {
 }
 
 describe('Modular Bento PKJS', function () {
-  test('getConfig defaults to 6 slots + flickMode 0 and migrates legacy 3-slot configs', function () {
+  test('getConfig defaults to soft tap trigger + medium sensitivity and migrates legacy flickMode 2 -> Off', function () {
     var m = load({});
     var cfg = m.getConfig();
     expect(cfg.theme).toBe(0);
     expect(cfg.layout).toBe(0);
     expect(cfg.dateFmt).toBe(0);
     expect(cfg.flickMode).toBe(0);
+    expect(cfg.pageTrigger).toBe(0);
+    expect(cfg.triggerSens).toBe(1);
     expect(cfg.slots).toHaveLength(6);
     expect(cfg.slots[0].mode).toBe(0);
     expect(cfg.slots[0].style).toBe(0);
@@ -28,6 +30,7 @@ describe('Modular Bento PKJS', function () {
       theme: 1,
       layout: 2,
       dateFmt: 1,
+      flickMode: 2,
       slots: [
         { mode: 1, style: 1, category: '', item: '', property: '', label: '' },
         { mode: 2, style: 0, category: '', item: '', property: '', label: '' },
@@ -37,7 +40,9 @@ describe('Modular Bento PKJS', function () {
     var m2 = load({ modular_cfg: JSON.stringify(legacy) });
     var cfg2 = m2.getConfig();
     expect(cfg2.theme).toBe(1);
-    expect(cfg2.flickMode).toBe(0);
+    expect(cfg2.flickMode).toBe(2);
+    expect(cfg2.pageTrigger).toBe(4);
+    expect(cfg2.triggerSens).toBe(1);
     expect(cfg2.slots).toHaveLength(6);
     expect(cfg2.slots[0].mode).toBe(1);
     expect(cfg2.slots[2].mode).toBe(4);
@@ -153,11 +158,17 @@ describe('Modular Bento PKJS', function () {
     });
 
     var html = m.buildConfigHtml(m.getConfig(), plugins);
-    expect(html).toContain('Wrist Flick');
-    expect(html).toContain('Page 2 + Full-Screen Clock · Auto-return 10s (Default)');
-    expect(html).toContain('Page 2 + Full-Screen Clock · Toggle / Stay');
+    expect(html).toContain('Page Switching Trigger');
+    expect(html).toContain('Soft Finger Tap on Watch (Default)');
+    expect(html).toContain('Gentle Wrist Tilt (No Snapping)');
+    expect(html).toContain('Auto-Cycle Every Minute (Zero Motion)');
+    expect(html).toContain('Hardware Flick (Pebble Native)');
+    expect(html).toContain('Trigger Sensitivity');
+    expect(html).toContain('Light');
+    expect(html).toContain('Medium (Default)');
+    expect(html).toContain('Firm');
     expect(html).toContain('Page 1 (Default)');
-    expect(html).toContain('Page 2 (Wrist Flick)');
+    expect(html).toContain('Page 2 (Extra Complications)');
     expect(html).toContain('Weather · Temperature [num, text]');
     expect(html).toContain('Weather · Condition [icon, text]');
     expect(html).toContain('Icon / Image');
@@ -297,12 +308,19 @@ describe('Modular Bento PKJS', function () {
       expect.any(Function)
     );
 
-    // When flickMode is Off (2), Page 2 slots are skipped
+    // When pageTrigger is Off (4), Page 2 slots are skipped
     subMock.mockClear();
-    cfg.flickMode = 2;
+    cfg.pageTrigger = 4;
     m.saveConfig(cfg);
     m.startSubscriptions();
     expect(subMock).toHaveBeenCalledTimes(1);
     expect(subMock.mock.calls[0][0].item).toBe('battery');
+
+    // Auto-Cycle (2) still subscribes Page 2 slots
+    subMock.mockClear();
+    cfg.pageTrigger = 2;
+    m.saveConfig(cfg);
+    m.startSubscriptions();
+    expect(subMock).toHaveBeenCalledTimes(2);
   });
 });
