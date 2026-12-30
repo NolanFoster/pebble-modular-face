@@ -33,10 +33,29 @@ typedef enum {
 } SlotMode;
 #define SLOT_MODE_MAX SLOT_BT
 
+#define SLOT_COUNT     6
+#define SLOTS_PER_PAGE 3
+
+typedef enum {
+  FLICK_AUTO_RETURN = 0, // flick shows Page 2 for 10s, then returns to Page 1
+  FLICK_TOGGLE      = 1, // flick toggles between Page 1 and Page 2
+  FLICK_OFF         = 2, // wrist flick disabled
+} FlickMode;
+#define FLICK_MODE_MAX FLICK_OFF
+
+typedef enum {
+  SLOT_STYLE_AUTO = 0, // smart: plugin icon/image when visual, else value/text
+  SLOT_STYLE_ICON = 1, // prefer plugin icon/image, or crisp built-in vector icon
+  SLOT_STYLE_TEXT = 2, // always show text/value
+} SlotStyle;
+#define SLOT_STYLE_MAX SLOT_STYLE_TEXT
+
 typedef struct {
-  char    label[8];     // short uppercase tag: "WX", "EV", "STP", "BAT", ...
-  char    value[12];    // short display value: "72°", "84%", "6.8k", ...
-  int8_t  pct;          // 0..100 for bar/ring fill, or -1 for text-only
+  char    label[12];    // short tag or caption
+  char    value[28];    // readable text (supports 2-line wrap up to ~24 chars)
+  int8_t  pct;          // 0..100 for bar/ring fill, or -1 for text-only (no bar!)
+  uint8_t is_image;     // 1 when plugin bitmap icon/image is active for this slot
+  uint8_t builtin_mode; // active SlotMode (SLOT_WATCH_BAT..SLOT_BT) when showing built-in, else 0
   int32_t expires_at;   // unix epoch seconds, or 0 for no expiration
 } SlotData;
 
@@ -57,6 +76,7 @@ typedef struct {
 uint8_t clamp_enum(int val, uint8_t max_val, uint8_t fallback);
 
 FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayout layout);
+int compute_slot_icon_size(int w, int h, bool is_round, FaceLayout layout);
 
 void fmt_date_string(int wday, int mon, int mday, int date_fmt, bool compact, char *out, size_t n);
 void fmt_steps_short(int steps, char *out, size_t n);

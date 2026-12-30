@@ -1,21 +1,30 @@
 // PebbleKit JS for Modular Bento (Manifest v2 Plugins & Complications).
-// Discovers installed Pebble plugins via Pebble.enumeratePlugins(), supports
-// both automatic binding via preferences/complications and explicit per-slot
-// plugin subscriptions, and falls back gracefully to built-in watch sources.
+// Discovers installed Pebble plugins via Pebble.enumeratePlugins() using the
+// official PebbleOS 2.0 array schema, supports automatic binding via
+// preferences/complications and explicit per-slot plugin property subscriptions
+// across 2 pages (6 slots via wrist-flick), handles 4-bpp palettized icon/image
+// bitmaps, and falls back gracefully to built-in watch sources.
+
+var SLOT_COUNT = 6;
+var SLOTS_PER_PAGE = 3;
+
+function defaultSlot() {
+  return { mode: 0, style: 0, category: '', item: '', property: '', index: 0, label: '' };
+}
 
 var DEFAULT_CONFIG = {
   theme: 0,     // 0=Obsidian Blue, 1=Ultra Orange, 2=Tesla Crimson, 3=Daylight Paper
   layout: 0,    // 0=Bento Pill Tiles, 1=Circular Gauges, 2=Swiss Hairline
   dateFmt: 0,   // 0=TUE · DEC 30, 1=DEC 30, 2=30 DEC
+  flickMode: 0, // 0=Auto-return 10s, 1=Toggle, 2=Off
   slots: [
-    { mode: 0, category: '', item: '', property: '', label: '' },
-    { mode: 0, category: '', item: '', property: '', label: '' },
-    { mode: 0, category: '', item: '', property: '', label: '' }
+    defaultSlot(), defaultSlot(), defaultSlot(),
+    defaultSlot(), defaultSlot(), defaultSlot()
   ]
 };
 
 var BUILTIN_LABELS = {
-  0: 'Auto (Plugin)',
+  0: 'Auto (Pebble Complication)',
   1: 'Watch Battery',
   2: 'Steps (Health)',
   3: 'Heart Rate',
@@ -23,26 +32,41 @@ var BUILTIN_LABELS = {
   5: 'Bluetooth'
 };
 
+var STYLE_LABELS = {
+  0: 'Auto (Smart)',
+  1: 'Icon / Image',
+  2: 'Text / Value'
+};
+
 var activeSubs = [];
+var msgQueue = [];
+var msgSending = false;
+var iconSize = 32;
+var sentPixels = ['', '', '', '', '', ''];
 
 function getConfig() {
   try {
     var raw = JSON.parse(localStorage.getItem('modular_cfg') || 'null');
     if (!raw || typeof raw !== 'object') return JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-    var slots = [0, 1, 2].map(function (i) {
+    var slots = [];
+    for (var i = 0; i < SLOT_COUNT; i++) {
       var s = (Array.isArray(raw.slots) && raw.slots[i]) || {};
-      return {
+      var idx = parseInt(s.index, 10);
+      slots.push({
         mode: Math.max(0, Math.min(5, parseInt(s.mode, 10) || 0)),
+        style: Math.max(0, Math.min(2, parseInt(s.style, 10) || 0)),
         category: String(s.category || ''),
         item: String(s.item || ''),
         property: String(s.property || ''),
-        label: String(s.label || '').slice(0, 6).toUpperCase()
-      };
-    });
+        index: (!isNaN(idx) && idx >= 0) ? idx : 0,
+        label: String(s.label || '').slice(0, 10).toUpperCase()
+      });
+    }
     return {
       theme: Math.max(0, Math.min(3, parseInt(raw.theme, 10) || 0)),
       layout: Math.max(0, Math.min(2, parseInt(raw.layout, 10) || 0)),
       dateFmt: Math.max(0, Math.min(2, parseInt(raw.dateFmt, 10) || 0)),
+      flickMode: Math.max(0, Math.min(2, parseInt(raw.flickMode, 10) || 0)),
       slots: slots
     };
   } catch (e) {
@@ -54,6 +78,23 @@ function saveConfig(cfg) {
   localStorage.setItem('modular_cfg', JSON.stringify(cfg));
 }
 
+function bytesOf(base64) {
+  if (!base64) return [];
+  var i;
+  var out = [];
+  if (typeof atob === 'function') {
+    var bin = atob(base64);
+    for (i = 0; i < bin.length; i++) out.push(bin.charCodeAt(i));
+    return out;
+  }
+  if (typeof Buffer !== 'undefined') {
+    var buf = Buffer.from(base64, 'base64');
+    for (i = 0; i < buf.length; i++) out.push(buf[i]);
+    return out;
+  }
+  return out;
+}
+
 function shortLabelFromKey(key) {
   var k = String(key || '').toLowerCase();
   if (/batt|charge/.test(k)) return 'BAT';
@@ -62,17 +103,120 @@ function shortLabelFromKey(key) {
   if (/step/.test(k)) return 'STP';
   if (/heart|bpm|hr/.test(k)) return 'BPM';
   if (/lock/.test(k)) return 'LCK';
-  if (/clim|ac/.test(k)) return 'AC';
-  if (/cal|event/.test(k)) return 'CAL';
+  if (/clim|\bac\b/.test(k)) return 'AC';
+  if (/cal|event|start/.test(k)) return 'CAL';
   if (/uv/.test(k)) return 'UV';
   if (/phone/.test(k)) return 'PHN';
-  return k.replace(/[^a-z0-9]/g, '').slice(0, 3).toUpperCase() || 'PLG';
+  if (/humid/.test(k)) return 'HUM';
+  if (/wind/.test(k)) return 'WND';
+  if (/rain|precip/.test(k)) return 'POP';
+  if (/price|stock/.test(k)) return 'STK';
+  if (/track|song|music|title/.test(k)) return 'MUS';
+  if (/art|album/.test(k)) return 'ART';
+  if (/notif/.test(k)) return 'NTF';
+  var cleaned = k.replace(/_/g, ' ').trim();
+  if (!cleaned) return 'PLG';
+  if (cleaned.length <= 6) return cleaned.toUpperCase();
+  return cleaned.replace(/[^a-z0-9]/g, '').slice(0, 4).toUpperCase() || 'PLG';
 }
 
-// Extract the best watch-friendly value & optional 0..100 fill percent from a
-// Pebble Manifest v2 plugin instance property map.
-function extractPluginShape(instance, preferredProp) {
+function formatPropName(key) {
+  var s = String(key || '').replace(/_/g, ' ').trim();
+  if (!s) return 'Value';
+  return s.replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); });
+}
+
+function formatTimestamp(sec) {
+  var n = Number(sec);
+  if (isNaN(n)) return '';
+  var d = new Date(n * 1000);
+  var h = d.getHours();
+  var m = d.getMinutes();
+  return h + ':' + (m < 10 ? '0' + m : String(m));
+}
+
+function hasDrawableShape(shapes) {
+  if (!Array.isArray(shapes) || !shapes.length) return true;
+  return shapes.some(function (s) { return String(s).indexOf('series.') !== 0; });
+}
+
+function shapeBadgeText(shapes) {
+  var tags = [];
+  (shapes || []).forEach(function (s) {
+    if (s === 'icon' || s === 'image') {
+      if (tags.indexOf(s === 'image' ? 'img' : 'icon') === -1) {
+        tags.push(s === 'image' ? 'img' : 'icon');
+      }
+    } else if (s === 'numericValue') {
+      if (tags.indexOf('num') === -1) tags.push('num');
+    } else if (s === 'shortText' || s === 'longText') {
+      if (tags.indexOf('text') === -1) tags.push('text');
+    } else if (s === 'boolean') {
+      if (tags.indexOf('bool') === -1) tags.push('bool');
+    } else if (s === 'timestamp') {
+      if (tags.indexOf('time') === -1) tags.push('time');
+    }
+  });
+  return tags.length ? ' [' + tags.join(', ') + ']' : '';
+}
+
+function declaredShapes(plugins, category, item, property) {
+  var out = [];
+  (plugins || []).forEach(function (pl) {
+    var sources = pl && pl.sources;
+    if (Array.isArray(sources)) {
+      sources.forEach(function (src) {
+        if (!src || src.category !== category) return;
+        var items = Array.isArray(src.items) ? src.items : [];
+        if (items.indexOf(item) === -1) return;
+        var propShapes = src.properties && src.properties[property];
+        if (Array.isArray(propShapes)) out = out.concat(propShapes);
+      });
+    } else if (sources && typeof sources === 'object' && sources[category]) {
+      var cat = sources[category];
+      var catItems = Array.isArray(cat.items) ? cat.items : [];
+      catItems.forEach(function (it) {
+        if (it && it.key === item && it.properties && Array.isArray(it.properties[property])) {
+          out = out.concat(it.properties[property]);
+        }
+      });
+    }
+  });
+  return out;
+}
+
+function instanceAt(list, wanted) {
+  if (!Array.isArray(list) || !list.length) return null;
+  var idx = parseInt(wanted, 10);
+  if (isNaN(idx) || idx < 0) idx = 0;
+  return list[idx < list.length ? idx : list.length - 1];
+}
+
+function findSiblingBitmap(props) {
+  if (!props || typeof props !== 'object') return null;
+  var preferred = ['image', 'icon', 'condition', 'artwork', 'app_icon', 'weather_icon'];
+  var i, k, p, bmp;
+  for (i = 0; i < preferred.length; i++) {
+    k = preferred[i];
+    p = props[k];
+    bmp = p && (p.image || p.icon);
+    if (bmp && bmp.pixels && bmp.palette) return bmp;
+  }
+  var keys = Object.keys(props);
+  for (i = 0; i < keys.length; i++) {
+    p = props[keys[i]];
+    bmp = p && (p.image || p.icon);
+    if (bmp && bmp.pixels && bmp.palette) return bmp;
+  }
+  return null;
+}
+
+// Extract the best watch-friendly value, optional 0..100 fill percent, and
+// optional 4-bpp palettized bitmap from a Pebble Manifest v2 plugin instance.
+// style: 0=Auto (Smart), 1=Icon / Image, 2=Text / Value
+function extractPluginShape(instance, preferredProp, style) {
   if (!instance || !instance.properties) return null;
+  var st = (style === 1 || style === 2) ? style : 0;
   var props = instance.properties;
   var propObj = (preferredProp && props[preferredProp]) || null;
   var propKey = preferredProp || '';
@@ -80,43 +224,68 @@ function extractPluginShape(instance, preferredProp) {
   if (!propObj) {
     var keys = Object.keys(props);
     if (!keys.length) return null;
-    propKey = keys[0];
+    propKey = keys.filter(function (k) { return k !== 'name'; })[0] || keys[0];
     propObj = props[propKey];
   }
   if (!propObj || typeof propObj !== 'object') return null;
+
+  var label = shortLabelFromKey(propKey);
+  var text = '';
+  var pct = -1;
 
   if (propObj.numericValue && propObj.numericValue.value != null) {
     var nv = propObj.numericValue;
     var num = Number(nv.value);
     var unit = String(nv.unit || '');
-    var pct = -1;
     if (unit === '%' && !isNaN(num)) {
       pct = Math.max(0, Math.min(100, Math.round(num)));
     } else if (nv.min != null && nv.max != null && nv.max > nv.min && !isNaN(num)) {
       pct = Math.max(0, Math.min(100, Math.round(((num - nv.min) / (nv.max - nv.min)) * 100)));
     }
-    var shortStr = propObj.shortText && propObj.shortText.text;
-    var text = shortStr ? String(shortStr) : (Math.round(num) + unit);
-    return { label: shortLabelFromKey(propKey), value: text.slice(0, 8), pct: pct };
+    var shortNum = propObj.shortText && propObj.shortText.text;
+    text = shortNum ? String(shortNum) : (Math.round(num) + unit);
+  } else if (propObj.boolean && propObj.boolean.value != null) {
+    text = propObj.boolean.value ? 'ON' : 'OFF';
+    pct = propObj.boolean.value ? 100 : 0;
+  } else if (propObj.timestamp && propObj.timestamp.value != null) {
+    text = formatTimestamp(propObj.timestamp.value);
+  } else if (propObj.shortText && propObj.shortText.text != null) {
+    text = String(propObj.shortText.text);
+  } else if (propObj.longText && propObj.longText.text != null) {
+    text = String(propObj.longText.text);
   }
 
-  if (propObj.shortText && propObj.shortText.text != null) {
+  var fallbackText = String(text || '').slice(0, 24);
+
+  var bitmap = propObj.image || propObj.icon || null;
+  if (!(bitmap && bitmap.pixels && bitmap.palette)) bitmap = null;
+  if (st === 1 && !bitmap) {
+    bitmap = findSiblingBitmap(props);
+  }
+
+  var useBitmap = !!(bitmap && (st === 1 || (st === 0 && !propObj.numericValue)));
+  if (useBitmap) {
     return {
-      label: shortLabelFromKey(propKey),
-      value: String(propObj.shortText.text).slice(0, 8),
-      pct: -1
+      isImage: true,
+      label: label,
+      value: fallbackText || '—',
+      pct: -1,
+      bitmap: {
+        width: bitmap.width,
+        height: bitmap.height,
+        palette: bitmap.palette,
+        pixels: bitmap.pixels
+      }
     };
   }
 
-  if (propObj.longText && propObj.longText.text != null) {
-    return {
-      label: shortLabelFromKey(propKey),
-      value: String(propObj.longText.text).slice(0, 6),
-      pct: -1
-    };
-  }
-
-  return null;
+  if (!fallbackText) return null;
+  return {
+    isImage: false,
+    label: label,
+    value: fallbackText,
+    pct: pct
+  };
 }
 
 function listInstalledPlugins() {
@@ -134,47 +303,149 @@ function listInstalledPlugins() {
 function buildPluginOptions(plugins) {
   var opts = [];
   (plugins || []).forEach(function (pl) {
-    var pname = pl.displayName || pl.name || 'Plugin';
-    var sources = pl.sources || {};
-    Object.keys(sources).forEach(function (cat) {
-      var items = (sources[cat] && sources[cat].items) || [];
-      items.forEach(function (it) {
-        opts.push({
-          pluginName: pname,
-          category: cat,
-          item: it.key || '',
-          name: it.name || it.key || cat,
-          label: shortLabelFromKey(it.key || cat)
+    if (!pl) return;
+    var pname = pl.name || pl.displayName || 'Plugin';
+    var sources = pl.sources;
+
+    if (Array.isArray(sources)) {
+      sources.forEach(function (src) {
+        if (!src || !src.category) return;
+        var items = Array.isArray(src.items) ? src.items : [];
+        var propMap = (src.properties && typeof src.properties === 'object') ? src.properties : {};
+        var propKeys = Object.keys(propMap).filter(function (pk) {
+          return pk !== 'name' && hasDrawableShape(propMap[pk]);
+        });
+        items.forEach(function (itemKey) {
+          var itemStr = (typeof itemKey === 'string') ? itemKey : (itemKey && itemKey.key) || '';
+          if (!itemStr) return;
+          if (!propKeys.length) {
+            opts.push({
+              pluginName: pname,
+              category: src.category,
+              item: itemStr,
+              property: '',
+              shapes: [],
+              hasIcon: false,
+              hasNumeric: false,
+              name: formatPropName(itemStr),
+              label: shortLabelFromKey(itemStr)
+            });
+            return;
+          }
+          propKeys.forEach(function (pk) {
+            var shapes = Array.isArray(propMap[pk]) ? propMap[pk] : [];
+            opts.push({
+              pluginName: pname,
+              category: src.category,
+              item: itemStr,
+              property: pk,
+              shapes: shapes,
+              hasIcon: shapes.indexOf('icon') !== -1 || shapes.indexOf('image') !== -1,
+              hasNumeric: shapes.indexOf('numericValue') !== -1,
+              name: formatPropName(pk),
+              label: shortLabelFromKey(pk)
+            });
+          });
         });
       });
-    });
+    } else if (sources && typeof sources === 'object') {
+      Object.keys(sources).forEach(function (cat) {
+        var items = (sources[cat] && sources[cat].items) || [];
+        items.forEach(function (it) {
+          var key = (typeof it === 'string') ? it : (it && it.key) || '';
+          if (!key) return;
+          var label = (it && it.name) || formatPropName(key);
+          opts.push({
+            pluginName: pname,
+            category: cat,
+            item: key,
+            property: '',
+            shapes: [],
+            hasIcon: false,
+            hasNumeric: false,
+            name: label,
+            label: shortLabelFromKey(key)
+          });
+        });
+      });
+    }
   });
   return opts;
 }
 
-function sendConfigToWatch(cfg) {
-  if (typeof Pebble === 'undefined' || !Pebble.sendAppMessage) return;
-  Pebble.sendAppMessage({
-    THEME: cfg.theme,
-    LAYOUT: cfg.layout,
-    DATE_FMT: cfg.dateFmt,
-    SLOT0_MODE: cfg.slots[0].mode,
-    SLOT1_MODE: cfg.slots[1].mode,
-    SLOT2_MODE: cfg.slots[2].mode
-  }, function () {}, function (e) {
-    console.log('sendConfig failed: ' + JSON.stringify(e));
+function flushMessageQueue() {
+  if (msgSending || !msgQueue.length) return;
+  if (typeof Pebble === 'undefined' || !Pebble.sendAppMessage) {
+    msgQueue = [];
+    return;
+  }
+  msgSending = true;
+  var item = msgQueue.shift();
+  Pebble.sendAppMessage(item.dict, function () {
+    msgSending = false;
+    if (item.onDone) item.onDone();
+    flushMessageQueue();
+  }, function (e) {
+    msgSending = false;
+    if (!item.retried) {
+      item.retried = true;
+      msgQueue.unshift(item);
+      setTimeout(flushMessageQueue, 120);
+      return;
+    }
+    console.log('sendAppMessage failed: ' + JSON.stringify(e));
+    if (item.onFail) item.onFail(e);
+    flushMessageQueue();
   });
 }
 
+function enqueueMessage(dict, onDone, onFail) {
+  if (typeof Pebble === 'undefined' || !Pebble.sendAppMessage || !dict) return;
+  msgQueue.push({ dict: dict, onDone: onDone, onFail: onFail, retried: false });
+  flushMessageQueue();
+}
+
+function sendConfigToWatch(cfg) {
+  var dict = {
+    THEME: cfg.theme,
+    LAYOUT: cfg.layout,
+    DATE_FMT: cfg.dateFmt,
+    FLICK_MODE: cfg.flickMode
+  };
+  for (var i = 0; i < SLOT_COUNT; i++) {
+    dict['SLOT' + i + '_MODE'] = cfg.slots[i].mode;
+    dict['SLOT' + i + '_STYLE'] = cfg.slots[i].style;
+  }
+  enqueueMessage(dict);
+}
+
 function sendSlotToWatch(idx, data) {
-  if (typeof Pebble === 'undefined' || !Pebble.sendAppMessage || !data) return;
-  var dict = {};
-  dict['SLOT' + idx + '_LABEL'] = String(data.label || 'PLG').slice(0, 7);
-  dict['SLOT' + idx + '_VALUE'] = String(data.value || '—').slice(0, 11);
-  dict['SLOT' + idx + '_PCT'] = (data.pct != null && data.pct >= 0) ? Math.min(100, Math.round(data.pct)) : -1;
-  dict['SLOT' + idx + '_EXPIRES'] = data.expiresAt || 0;
-  Pebble.sendAppMessage(dict, function () {}, function (e) {
-    console.log('sendSlot ' + idx + ' failed: ' + JSON.stringify(e));
+  if (!data || idx < 0 || idx >= SLOT_COUNT) return;
+  if (data.isImage && data.bitmap) {
+    if (sentPixels[idx] === data.bitmap.pixels) return;
+    sentPixels[idx] = data.bitmap.pixels;
+    enqueueMessage({
+      IMG_SLOT: idx,
+      IMG_WIDTH: data.bitmap.width,
+      IMG_HEIGHT: data.bitmap.height,
+      IMG_PALETTE: bytesOf(data.bitmap.palette),
+      IMG_PIXELS: bytesOf(data.bitmap.pixels),
+      IMG_LABEL: String(data.label || 'PLG').slice(0, 11),
+      IMG_FALLBACK: String(data.value || '—').slice(0, 27),
+      IMG_EXPIRES: data.expiresAt || 0
+    }, null, function () {
+      sentPixels[idx] = '';
+    });
+    return;
+  }
+
+  sentPixels[idx] = '';
+  enqueueMessage({
+    SLOT_IDX: idx,
+    SLOT_LABEL: String(data.label || 'PLG').slice(0, 11),
+    SLOT_VALUE: String(data.value || '—').slice(0, 27),
+    SLOT_PCT: (data.pct != null && data.pct >= 0) ? Math.min(100, Math.round(data.pct)) : -1,
+    SLOT_EXPIRES: data.expiresAt || 0
   });
 }
 
@@ -185,15 +456,22 @@ function clearSubscriptions() {
   activeSubs = [];
 }
 
-function subscribeSlotSource(idx, category, item, property, customLabel) {
+function subscribeSlotSource(idx, category, item, property, customLabel, instanceIdx, style) {
   if (typeof Pebble === 'undefined' || typeof Pebble.subscribeToSource !== 'function') return;
   if (!category || !item) return;
-  var sub = Pebble.subscribeToSource({
+
+  var st = (style === 1 || style === 2) ? style : 0;
+  var plugins = listInstalledPlugins();
+  var shapes = property ? declaredShapes(plugins, category, item, property) : [];
+  var wantsIcon = (st === 1) ||
+    (st === 0 && (!shapes.length || shapes.indexOf('icon') !== -1 || shapes.indexOf('image') !== -1));
+
+  var req = {
     category: category,
     item: item,
     onData: function (env) {
-      var inst = env && env.instances && env.instances[0];
-      var shaped = extractPluginShape(inst, property);
+      var inst = instanceAt(env && env.instances, instanceIdx);
+      var shaped = extractPluginShape(inst, property, st);
       if (!shaped) return;
       if (customLabel) shaped.label = customLabel;
       shaped.expiresAt = (env && env.validUntilMs) ? Math.floor(env.validUntilMs / 1000) : 0;
@@ -202,24 +480,35 @@ function subscribeSlotSource(idx, category, item, property, customLabel) {
     onError: function (err) {
       console.log('slot ' + idx + ' sub error: ' + JSON.stringify(err));
     }
-  });
+  };
+  if (property && st !== 1) {
+    req.properties = ['name', property];
+  }
+  if (wantsIcon) {
+    req.iconPixelSize = { w: iconSize, h: iconSize };
+  }
+
+  var sub = Pebble.subscribeToSource(req);
   if (sub) activeSubs.push(sub);
 }
 
 function startSubscriptions() {
   clearSubscriptions();
+  sentPixels = ['', '', '', '', '', ''];
   if (typeof Pebble === 'undefined' || typeof Pebble.subscribeToSource !== 'function') return;
   var cfg = getConfig();
+  var activeCount = (cfg.flickMode === 2) ? SLOTS_PER_PAGE : SLOT_COUNT;
   var needsAutoPrefs = false;
 
-  cfg.slots.forEach(function (slot, idx) {
-    if (slot.mode !== 0) return;
+  for (var idx = 0; idx < activeCount; idx++) {
+    var slot = cfg.slots[idx];
+    if (slot.mode !== 0) continue;
     if (slot.category && slot.item) {
-      subscribeSlotSource(idx, slot.category, slot.item, slot.property, slot.label);
+      subscribeSlotSource(idx, slot.category, slot.item, slot.property, slot.label, slot.index, slot.style);
     } else {
       needsAutoPrefs = true;
     }
-  });
+  }
 
   if (needsAutoPrefs) {
     var prefSub = Pebble.subscribeToSource({
@@ -227,15 +516,20 @@ function startSubscriptions() {
       item: 'complications',
       onData: function (env) {
         var instances = (env && env.instances) || [];
-        cfg.slots.forEach(function (slot, idx) {
-          if (slot.mode !== 0 || (slot.category && slot.item)) return;
-          var pref = instances[idx];
-          if (!pref || !pref.properties) return;
+        for (var i = 0; i < activeCount; i++) {
+          var s = cfg.slots[i];
+          if (s.mode !== 0 || (s.category && s.item)) continue;
+          var pref = instances[i];
+          if (!pref || !pref.properties) continue;
           var cat = pref.properties.category && pref.properties.category.shortText && pref.properties.category.shortText.text;
           var item = pref.properties.item && pref.properties.item.shortText && pref.properties.item.shortText.text;
           var prop = pref.properties.property && pref.properties.property.shortText && pref.properties.property.shortText.text;
-          if (cat && item) subscribeSlotSource(idx, cat, item, prop || '', slot.label);
-        });
+          var instIdx = (pref.properties.index && pref.properties.index.numericValue && pref.properties.index.numericValue.value != null)
+            ? pref.properties.index.numericValue.value : 0;
+          if (cat && item) {
+            subscribeSlotSource(i, cat, item, prop || '', s.label, instIdx, s.style);
+          }
+        }
       },
       onError: function (err) {
         console.log('preferences/complications unavailable: ' + JSON.stringify(err));
@@ -251,24 +545,38 @@ function escapeHtml(s) {
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+function safeJsonForScript(obj) {
+  return JSON.stringify(obj).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+}
+
 function buildConfigHtml(cfg, plugins) {
-  var pluginOpts = buildPluginOptions(plugins);
-  function slotSelect(idx) {
-    var cur = cfg.slots[idx];
-    var curVal = (cur.mode === 0 && cur.category && cur.item)
-      ? ('plugin:' + cur.category + '|' + cur.item + '|' + cur.label)
-      : ('mode:' + cur.mode);
-    var html = '<select id="slot' + idx + '">';
-    Object.keys(BUILTIN_LABELS).forEach(function (k) {
-      var v = 'mode:' + k;
-      html += '<option value="' + v + '"' + (curVal === v ? ' selected' : '') + '>' + BUILTIN_LABELS[k] + '</option>';
-    });
-    pluginOpts.forEach(function (p) {
-      var v = 'plugin:' + p.category + '|' + p.item + '|' + p.label;
-      html += '<option value="' + escapeHtml(v) + '"' + (curVal === v ? ' selected' : '') + '>' +
-              escapeHtml(p.pluginName + ' · ' + p.name) + '</option>';
-    });
-    return html + '</select>';
+  var pluginOpts = buildPluginOptions(plugins).map(function (p) {
+    return {
+      v: 'plugin:' + p.category + '|' + p.item + '|' + (p.property || '') + '|' + (p.label || ''),
+      t: p.pluginName + ' · ' + p.name + shapeBadgeText(p.shapes)
+    };
+  });
+
+  var curSlotVals = [];
+  var curSlotStyles = [];
+  for (var i = 0; i < SLOT_COUNT; i++) {
+    var cur = cfg.slots[i];
+    curSlotVals.push(
+      (cur.mode === 0 && cur.category && cur.item)
+        ? ('plugin:' + cur.category + '|' + cur.item + '|' + (cur.property || '') + '|' + (cur.label || ''))
+        : ('mode:' + cur.mode)
+    );
+    curSlotStyles.push(cur.style || 0);
+  }
+
+  function slotCard(idx, title) {
+    return '<div class="card">' +
+      '<div class="card-title">' + escapeHtml(title) + '</div>' +
+      '<label class="inner">Source</label>' +
+      '<select id="slot' + idx + '"></select>' +
+      '<label class="inner">Display Style</label>' +
+      '<select id="style' + idx + '"></select>' +
+      '</div>';
   }
 
   return '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -277,17 +585,35 @@ function buildConfigHtml(cfg, plugins) {
     '.wrap{max-width:480px;margin:0 auto;padding:24px 20px 36px}' +
     'h1{font-size:22px;font-weight:800;margin:0 0 4px}' +
     '.sub{color:#8c99ad;font-size:13px;margin:0 0 18px}' +
+    '.sec{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.1em;color:#f0f3f9;margin:20px 0 8px}' +
+    '.card{background:#0e121b;border:1px solid #1e2536;border-radius:14px;padding:10px 14px 12px;margin-bottom:10px}' +
+    '.card-title{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:#38bdf8;margin-bottom:2px}' +
     'label{display:block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#8c99ad;margin:16px 0 6px}' +
-    'select{width:100%;padding:12px;border-radius:11px;border:1px solid #262e42;background:#121620;color:#fff;font-size:15px}' +
-    '.note{font-size:12px;color:#6c768d;margin-top:6px;line-height:1.4}' +
+    'label.inner{margin:8px 0 4px}' +
+    'select{width:100%;padding:10px;border-radius:10px;border:1px solid #262e42;background:#121620;color:#fff;font-size:14px}' +
+    '.note{font-size:12px;color:#6c768d;margin:8px 0 4px;line-height:1.4}' +
     '.save{margin-top:24px;width:100%;padding:14px;border:none;border-radius:13px;background:#38bdf8;color:#03121a;font-size:16px;font-weight:800;cursor:pointer}' +
     '</style></head><body><div class="wrap">' +
     '<h1>Modular Bento</h1>' +
     '<p class="sub">Extra-tall Antonio + Manifest v2 Plugin Complications</p>' +
-    '<label>Left Slot</label>' + slotSelect(0) +
-    '<label>Center Slot</label>' + slotSelect(1) +
-    '<label>Right Slot</label>' + slotSelect(2) +
-    '<p class="note">' + pluginOpts.length + ' plugin source' + (pluginOpts.length === 1 ? '' : 's') + ' discovered on your phone. Auto mode falls back to Watch Battery, Steps, and Week # when offline.</p>' +
+    '<label>Wrist Flick</label>' +
+    '<select id="flickmode">' +
+      '<option value="0"' + (cfg.flickMode === 0 ? ' selected' : '') + '>Page 2 · Auto-return 10s (Default)</option>' +
+      '<option value="1"' + (cfg.flickMode === 1 ? ' selected' : '') + '>Page 2 · Toggle / Stay</option>' +
+      '<option value="2"' + (cfg.flickMode === 2 ? ' selected' : '') + '>Off (Single Page)</option>' +
+    '</select>' +
+    '<div class="sec">Page 1 (Default)</div>' +
+    slotCard(0, 'Left Slot') +
+    slotCard(1, 'Center Slot') +
+    slotCard(2, 'Right Slot') +
+    '<div class="sec" id="p2head">Page 2 (Wrist Flick)</div>' +
+    '<div id="p2wrap">' +
+    slotCard(3, 'Left Slot') +
+    slotCard(4, 'Center Slot') +
+    slotCard(5, 'Right Slot') +
+    '</div>' +
+    '<p class="note">' + pluginOpts.length + ' plugin source' + (pluginOpts.length === 1 ? '' : 's') +
+    ' discovered on your phone. Auto mode falls back to Watch Battery, Steps, Week #, HR, and BT when offline.</p>' +
     '<label>Bottom Layout</label>' +
     '<select id="layout">' +
       '<option value="0"' + (cfg.layout === 0 ? ' selected' : '') + '>Bento Pill Tiles (Default)</option>' +
@@ -309,15 +635,37 @@ function buildConfigHtml(cfg, plugins) {
     '</select>' +
     '<button type="button" class="save" onclick="save()">Save &amp; Sync</button>' +
     '</div><script>' +
-    'function parseSlot(id){var v=document.getElementById(id).value;if(v.indexOf("plugin:")===0){var p=v.slice(7).split("|");return {mode:0,category:p[0],item:p[1],property:"",label:p[2]||""};}return {mode:parseInt(v.slice(5),10)||0,category:"",item:"",property:"",label:""};}' +
-    'function save(){var out={theme:parseInt(document.getElementById("theme").value,10)||0,layout:parseInt(document.getElementById("layout").value,10)||0,dateFmt:parseInt(document.getElementById("datefmt").value,10)||0,slots:[parseSlot("slot0"),parseSlot("slot1"),parseSlot("slot2")]};var rt=(location.href.match(/[?&]return_to=([^&#]*)/)||[])[1];var base=rt?decodeURIComponent(rt):"pebblejs://close#";location.href=base+encodeURIComponent(JSON.stringify(out));}' +
+    'var PLUGINS=' + safeJsonForScript(pluginOpts) + ';' +
+    'var BUILTINS=' + safeJsonForScript(BUILTIN_LABELS) + ';' +
+    'var STYLES=' + safeJsonForScript(STYLE_LABELS) + ';' +
+    'var CUR_VALS=' + safeJsonForScript(curSlotVals) + ';' +
+    'var CUR_STYLES=' + safeJsonForScript(curSlotStyles) + ';' +
+    'function addOpt(sel,val,txt,isSel){var o=document.createElement("option");o.value=val;o.textContent=txt;if(isSel)o.selected=true;sel.appendChild(o);}' +
+    'function populate(){for(var i=0;i<' + SLOT_COUNT + ';i++){var sel=document.getElementById("slot"+i);var cur=CUR_VALS[i];' +
+    'Object.keys(BUILTINS).forEach(function(k){var v="mode:"+k;var txt=(k==="0")?("Auto (Pebble Complication #"+(i+1)+")"):BUILTINS[k];addOpt(sel,v,txt,cur===v);});' +
+    'PLUGINS.forEach(function(p){addOpt(sel,p.v,p.t,cur===p.v);});' +
+    'var st=document.getElementById("style"+i);Object.keys(STYLES).forEach(function(sk){var sn=parseInt(sk,10);addOpt(st,String(sn),STYLES[sk],CUR_STYLES[i]===sn);});}}' +
+    'function syncP2(){var off=document.getElementById("flickmode").value==="2";document.getElementById("p2head").style.display=off?"none":"block";document.getElementById("p2wrap").style.display=off?"none":"block";}' +
+    'document.getElementById("flickmode").addEventListener("change",syncP2);populate();syncP2();' +
+    'function parseSlot(idx){var v=document.getElementById("slot"+idx).value;var st=parseInt(document.getElementById("style"+idx).value,10)||0;if(v.indexOf("plugin:")===0){var p=v.slice(7).split("|");return {mode:0,style:st,category:p[0],item:p[1],property:p[2]||"",index:0,label:p[3]||""};}return {mode:parseInt(v.slice(5),10)||0,style:st,category:"",item:"",property:"",index:0,label:""};}' +
+    'function save(){var slots=[];for(var i=0;i<' + SLOT_COUNT + ';i++)slots.push(parseSlot(i));var out={theme:parseInt(document.getElementById("theme").value,10)||0,layout:parseInt(document.getElementById("layout").value,10)||0,dateFmt:parseInt(document.getElementById("datefmt").value,10)||0,flickMode:parseInt(document.getElementById("flickmode").value,10)||0,slots:slots};var rt=(location.href.match(/[?&]return_to=([^&#]*)/)||[])[1];var base=rt?decodeURIComponent(rt):"pebblejs://close#";location.href=base+encodeURIComponent(JSON.stringify(out));}' +
     '</scr' + 'ipt></body></html>';
 }
 
 if (typeof Pebble !== 'undefined' && Pebble.addEventListener) {
   Pebble.addEventListener('ready', function () {
+    enqueueMessage({ HELLO: 1 });
     sendConfigToWatch(getConfig());
     startSubscriptions();
+  });
+
+  Pebble.addEventListener('appmessage', function (e) {
+    var sz = e && e.payload && e.payload.ICON_SIZE;
+    if (typeof sz === 'number' && sz > 0 && sz !== iconSize) {
+      iconSize = sz;
+      sentPixels = ['', '', '', '', '', ''];
+      startSubscriptions();
+    }
   });
 
   Pebble.addEventListener('showConfiguration', function () {
@@ -339,9 +687,12 @@ if (typeof Pebble !== 'undefined' && Pebble.addEventListener) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    SLOT_COUNT: SLOT_COUNT,
     getConfig: getConfig,
     saveConfig: saveConfig,
+    bytesOf: bytesOf,
     shortLabelFromKey: shortLabelFromKey,
+    declaredShapes: declaredShapes,
     extractPluginShape: extractPluginShape,
     buildPluginOptions: buildPluginOptions,
     buildConfigHtml: buildConfigHtml,

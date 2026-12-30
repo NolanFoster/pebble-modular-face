@@ -1,27 +1,49 @@
 #include <pebble.h>
 #include "layout.h"
 
-#define PERSIST_KEY     1
-#define PERSIST_VERSION 1
+#define PERSIST_KEY_CFG    1
+#define PERSIST_KEY_PAGE0  2
+#define PERSIST_KEY_PAGE1  3
+#define PERSIST_VERSION    3
+#define ICON_SIZE_MAX      48
+#define FLICK_RETURN_MS    10000
 
 typedef struct {
-  uint8_t  version;
-  uint8_t  theme;
-  uint8_t  layout;
-  uint8_t  date_fmt;
-  uint8_t  slot_modes[3];
-  SlotData plugin_slots[3];
-} PersistState;
+  uint8_t version;
+  uint8_t theme;
+  uint8_t layout;
+  uint8_t date_fmt;
+  uint8_t flick_mode;
+  uint8_t slot_modes[SLOT_COUNT];
+  uint8_t slot_styles[SLOT_COUNT];
+} PersistConfig;
 
-static Window *s_window;
-static Layer  *s_canvas;
-static GFont   s_time_font;
+_Static_assert(sizeof(PersistConfig) <= PERSIST_DATA_MAX_LENGTH, "PersistConfig exceeds 256B limit");
+_Static_assert(sizeof(SlotData) * SLOTS_PER_PAGE <= PERSIST_DATA_MAX_LENGTH, "SlotData page exceeds 256B limit");
 
-static uint8_t  s_theme    = THEME_OBSIDIAN;
-static uint8_t  s_layout   = LAYOUT_BENTO;
-static uint8_t  s_date_fmt = 0;
-static uint8_t  s_slot_modes[3] = { SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN };
-static SlotData s_plugin_slots[3];
+static Window   *s_window;
+static Layer    *s_canvas;
+static GFont     s_time_font;
+static GBitmap  *s_slot_bitmaps[SLOT_COUNT];
+static uint8_t   s_slot_mono[SLOT_COUNT];
+
+static uint8_t   s_theme      = THEME_OBSIDIAN;
+static uint8_t   s_layout     = LAYOUT_BENTO;
+static uint8_t   s_date_fmt   = 0;
+static uint8_t   s_flick_mode = FLICK_AUTO_RETURN;
+static uint8_t   s_page       = 0;
+static AppTimer *s_page_timer = NULL;
+static bool      s_tap_subscribed = false;
+
+static uint8_t   s_slot_modes[SLOT_COUNT] = {
+  SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN,
+  SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN
+};
+static uint8_t   s_slot_styles[SLOT_COUNT] = {
+  SLOT_STYLE_AUTO, SLOT_STYLE_AUTO, SLOT_STYLE_AUTO,
+  SLOT_STYLE_AUTO, SLOT_STYLE_AUTO, SLOT_STYLE_AUTO
+};
+static SlotData  s_plugin_slots[SLOT_COUNT];
 
 static int       s_battery      = 0;
 static bool      s_bt_connected = true;
@@ -85,30 +107,96 @@ static ThemePalette get_palette(FaceTheme t) {
 #endif
 }
 
+static void clear_slot_bitmap(int idx) {
+  if (idx < 0 || idx >= SLOT_COUNT) return;
+  if (s_slot_bitmaps[idx]) {
+    gbitmap_destroy(s_slot_bitmaps[idx]);
+    s_slot_bitmaps[idx] = NULL;
+  }
+  s_slot_mono[idx] = 0;
+}
+
+static void set_slot_bitmap(int idx, const Tuple *width, const Tuple *height,
+                            const Tuple *palette, const Tuple *pixels) {
+  if (idx < 0 || idx >= SLOT_COUNT || !width || !height || !palette || !pixels) return;
+  GSize size = GSize((int16_t)width->value->int32, (int16_t)height->value->int32);
+  if (size.w <= 0 || size.h <= 0 || size.w > ICON_SIZE_MAX || size.h > ICON_SIZE_MAX) return;
+  if (palette->length == 0 || palette->length > 16) return;
+
+  clear_slot_bitmap(idx);
+  uint8_t *owned_palette = malloc(palette->length);
+  if (!owned_palette) return;
+  memcpy(owned_palette, palette->value->data, palette->length);
+
+  GBitmap *bitmap = gbitmap_create_blank_with_palette(size, GBitmapFormat4BitPalette,
+                                                      (GColor *)owned_palette, true);
+  if (!bitmap) {
+    free(owned_palette);
+    return;
+  }
+
+  uint16_t wire_stride = (uint16_t)((size.w + 1) / 2);
+  uint16_t stride = gbitmap_get_bytes_per_row(bitmap);
+  uint8_t *data = gbitmap_get_data(bitmap);
+  for (int row = 0; row < size.h; row++) {
+    uint32_t offset = (uint32_t)row * wire_stride;
+    if (offset + wire_stride > pixels->length) break;
+    memcpy(data + row * stride, pixels->value->data + offset, wire_stride);
+  }
+  s_slot_bitmaps[idx] = bitmap;
+  s_slot_mono[idx] = (palette->length <= 2) ? (uint8_t)palette->length : 0;
+}
+
+static void send_icon_size(void) {
+  if (!s_canvas) return;
+  GRect b = layer_get_bounds(s_canvas);
+  const bool is_round = PBL_IF_ROUND_ELSE(true, false);
+  int size = compute_slot_icon_size(b.size.w, b.size.h, is_round, (FaceLayout)s_layout);
+  DictionaryIterator *out;
+  if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
+  dict_write_int(out, MESSAGE_KEY_ICON_SIZE, &size, sizeof(int), true);
+  app_message_outbox_send();
+}
+
 static void save_state(void) {
-  PersistState ps = {
+  PersistConfig pc = {
     .version = PERSIST_VERSION,
     .theme = s_theme,
     .layout = s_layout,
     .date_fmt = s_date_fmt,
+    .flick_mode = s_flick_mode,
   };
-  memcpy(ps.slot_modes, s_slot_modes, sizeof(s_slot_modes));
-  memcpy(ps.plugin_slots, s_plugin_slots, sizeof(s_plugin_slots));
-  persist_write_data(PERSIST_KEY, &ps, sizeof(ps));
+  memcpy(pc.slot_modes, s_slot_modes, sizeof(s_slot_modes));
+  memcpy(pc.slot_styles, s_slot_styles, sizeof(s_slot_styles));
+  persist_write_data(PERSIST_KEY_CFG, &pc, sizeof(pc));
+  persist_write_data(PERSIST_KEY_PAGE0, &s_plugin_slots[0], sizeof(SlotData) * SLOTS_PER_PAGE);
+  persist_write_data(PERSIST_KEY_PAGE1, &s_plugin_slots[SLOTS_PER_PAGE], sizeof(SlotData) * SLOTS_PER_PAGE);
 }
 
 static void load_state(void) {
   memset(s_plugin_slots, 0, sizeof(s_plugin_slots));
-  for (int i = 0; i < 3; i++) s_plugin_slots[i].pct = -1;
-  PersistState ps;
-  if (persist_read_data(PERSIST_KEY, &ps, sizeof(ps)) == (int)sizeof(ps) &&
-      ps.version == PERSIST_VERSION) {
-    s_theme    = clamp_enum(ps.theme, THEME_MAX, THEME_OBSIDIAN);
-    s_layout   = clamp_enum(ps.layout, LAYOUT_MAX, LAYOUT_BENTO);
-    s_date_fmt = clamp_enum(ps.date_fmt, 2, 0);
-    for (int i = 0; i < 3; i++) {
-      s_slot_modes[i] = clamp_enum(ps.slot_modes[i], SLOT_MODE_MAX, SLOT_AUTO_PLUGIN);
-      s_plugin_slots[i] = ps.plugin_slots[i];
+  for (int i = 0; i < SLOT_COUNT; i++) s_plugin_slots[i].pct = -1;
+
+  PersistConfig pc;
+  if (persist_read_data(PERSIST_KEY_CFG, &pc, sizeof(pc)) == (int)sizeof(pc) &&
+      pc.version == PERSIST_VERSION) {
+    s_theme      = clamp_enum(pc.theme, THEME_MAX, THEME_OBSIDIAN);
+    s_layout     = clamp_enum(pc.layout, LAYOUT_MAX, LAYOUT_BENTO);
+    s_date_fmt   = clamp_enum(pc.date_fmt, 2, 0);
+    s_flick_mode = clamp_enum(pc.flick_mode, FLICK_MODE_MAX, FLICK_AUTO_RETURN);
+    for (int i = 0; i < SLOT_COUNT; i++) {
+      s_slot_modes[i]  = clamp_enum(pc.slot_modes[i], SLOT_MODE_MAX, SLOT_AUTO_PLUGIN);
+      s_slot_styles[i] = clamp_enum(pc.slot_styles[i], SLOT_STYLE_MAX, SLOT_STYLE_AUTO);
+    }
+
+    SlotData page_buf[SLOTS_PER_PAGE];
+    if (persist_read_data(PERSIST_KEY_PAGE0, page_buf, sizeof(page_buf)) == (int)sizeof(page_buf)) {
+      memcpy(&s_plugin_slots[0], page_buf, sizeof(page_buf));
+    }
+    if (persist_read_data(PERSIST_KEY_PAGE1, page_buf, sizeof(page_buf)) == (int)sizeof(page_buf)) {
+      memcpy(&s_plugin_slots[SLOTS_PER_PAGE], page_buf, sizeof(page_buf));
+    }
+    for (int i = 0; i < SLOT_COUNT; i++) {
       s_plugin_slots[i].label[sizeof(s_plugin_slots[i].label) - 1] = '\0';
       s_plugin_slots[i].value[sizeof(s_plugin_slots[i].value) - 1] = '\0';
     }
@@ -173,8 +261,114 @@ static void draw_tall_time(GContext *ctx, int w, int cy, GFont font,
                      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 }
 
-static void draw_slot_bento(GContext *ctx, FaceRect r, const SlotData *sd,
-                            const ThemePalette *pal, GColor accent, bool compact) {
+static void draw_slot_bitmap(GContext *ctx, GRect box, GBitmap *bmp, uint8_t mono_entries, GColor fg) {
+  if (!bmp) return;
+  if (mono_entries > 0) {
+    GColor *palette = gbitmap_get_palette(bmp);
+    for (int i = 0; i < mono_entries; i++) {
+      if (!gcolor_equal(palette[i], GColorClear)) {
+        palette[i] = fg;
+      }
+    }
+  }
+  GSize size = gbitmap_get_bounds(bmp).size;
+  GRect frame = GRect(box.origin.x + (box.size.w - size.w) / 2,
+                      box.origin.y + (box.size.h - size.h) / 2,
+                      size.w, size.h);
+  graphics_context_set_compositing_mode(ctx, GCompOpSet);
+  graphics_draw_bitmap_in_rect(ctx, bmp, frame);
+  graphics_context_set_compositing_mode(ctx, GCompOpAssign);
+}
+
+static void draw_builtin_icon(GContext *ctx, int cx, int cy, SlotMode mode, GColor col) {
+  graphics_context_set_stroke_color(ctx, col);
+  graphics_context_set_fill_color(ctx, col);
+  graphics_context_set_stroke_width(ctx, 1);
+  switch (mode) {
+    case SLOT_WATCH_BAT:
+      // Horizontal battery body + terminal + fill
+      graphics_draw_rect(ctx, GRect(cx - 6, cy - 3, 11, 7));
+      graphics_fill_rect(ctx, GRect(cx + 5, cy - 1, 2, 3), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(cx - 4, cy - 1, 5, 3), 0, GCornerNone);
+      break;
+    case SLOT_STEPS:
+      // Three ascending activity bars
+      graphics_fill_rect(ctx, GRect(cx - 5, cy + 1, 2, 3), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(cx - 1, cy - 1, 2, 5), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(cx + 3, cy - 4, 2, 8), 0, GCornerNone);
+      break;
+    case SLOT_HR:
+      // Crisp geometric heart
+      graphics_fill_circle(ctx, GPoint(cx - 2, cy - 1), 2);
+      graphics_fill_circle(ctx, GPoint(cx + 2, cy - 1), 2);
+      graphics_draw_line(ctx, GPoint(cx - 4, cy), GPoint(cx, cy + 4));
+      graphics_draw_line(ctx, GPoint(cx + 4, cy), GPoint(cx, cy + 4));
+      graphics_draw_line(ctx, GPoint(cx - 3, cy), GPoint(cx + 3, cy));
+      graphics_draw_line(ctx, GPoint(cx - 2, cy + 1), GPoint(cx + 2, cy + 1));
+      graphics_draw_line(ctx, GPoint(cx - 1, cy + 2), GPoint(cx + 1, cy + 2));
+      break;
+    case SLOT_WEEK:
+      // Mini calendar card
+      graphics_draw_rect(ctx, GRect(cx - 5, cy - 4, 10, 9));
+      graphics_fill_rect(ctx, GRect(cx - 5, cy - 4, 10, 3), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(cx - 3, cy + 1, 2, 2), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(cx + 1, cy + 1, 2, 2), 0, GCornerNone);
+      break;
+    case SLOT_BT:
+      // Crisp Bluetooth rune
+      graphics_draw_line(ctx, GPoint(cx, cy - 4), GPoint(cx, cy + 4));
+      graphics_draw_line(ctx, GPoint(cx, cy - 4), GPoint(cx + 3, cy - 2));
+      graphics_draw_line(ctx, GPoint(cx + 3, cy - 2), GPoint(cx - 3, cy + 2));
+      graphics_draw_line(ctx, GPoint(cx, cy + 4), GPoint(cx + 3, cy + 2));
+      graphics_draw_line(ctx, GPoint(cx + 3, cy + 2), GPoint(cx - 3, cy - 2));
+      break;
+    default:
+      graphics_fill_circle(ctx, GPoint(cx, cy), 2);
+      break;
+  }
+}
+
+static void draw_adaptive_value(GContext *ctx, GRect box, const char *text, GColor fg, bool compact) {
+  if (!text || text[0] == '\0') return;
+  graphics_context_set_text_color(ctx, fg);
+
+  const char *ladder[3];
+  int count = 0;
+  if (!compact) ladder[count++] = FONT_KEY_GOTHIC_18_BOLD;
+  ladder[count++] = FONT_KEY_GOTHIC_14_BOLD;
+  ladder[count++] = FONT_KEY_GOTHIC_14;
+
+  // Try single-line fit from largest crisp font downward
+  for (int i = 0; i < count; i++) {
+    GFont f = fonts_get_system_font(ladder[i]);
+    GSize sz = graphics_text_layout_get_content_size(
+      text, f, GRect(0, 0, 220, 40), GTextOverflowModeFill, GTextAlignmentCenter);
+    if (sz.w <= box.size.w) {
+      int y = box.origin.y + (box.size.h - sz.h) / 2 - 2;
+      if (y < box.origin.y - 2) y = box.origin.y - 2;
+      graphics_draw_text(ctx, text, f,
+                         GRect(box.origin.x, y, box.size.w, sz.h + 6),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+      return;
+    }
+  }
+
+  // Fallback: vertically centered 2-line wrap in GOTHIC_14
+  GFont f_wrap = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+  GSize wrapped = graphics_text_layout_get_content_size(
+    text, f_wrap, GRect(0, 0, box.size.w, box.size.h + 8),
+    GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
+  int h = wrapped.h;
+  if (h > box.size.h) h = box.size.h;
+  int y = box.origin.y + (box.size.h - h) / 2 - 1;
+  if (y < box.origin.y - 1) y = box.origin.y - 1;
+  graphics_draw_text(ctx, text, f_wrap,
+                     GRect(box.origin.x, y, box.size.w, h + 4),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+}
+
+static void draw_slot_bento(GContext *ctx, int idx, FaceRect r, const SlotData *sd,
+                            SlotStyle style, const ThemePalette *pal, GColor accent, bool compact) {
   GRect box = GRect(r.x, r.y, r.w, r.h);
   int rad = compact ? 6 : 9;
 #if defined(PBL_COLOR)
@@ -190,93 +384,147 @@ static void draw_slot_bento(GContext *ctx, FaceRect r, const SlotData *sd,
   graphics_draw_round_rect(ctx, box, rad);
 #endif
 
-  // Colored micro-label top
-  graphics_context_set_text_color(ctx, accent);
-  GFont f_lbl = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
-  graphics_draw_text(ctx, sd->label, f_lbl,
-                     GRect(r.x + 2, r.y + (compact ? 1 : 3), r.w - 4, 15),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  // Header band: crisp built-in icon when Icon style is active on a built-in slot, else micro-label
+  if (sd->builtin_mode != 0 && style == SLOT_STYLE_ICON) {
+    draw_builtin_icon(ctx, r.x + r.w / 2, r.y + (compact ? 7 : 9),
+                      (SlotMode)sd->builtin_mode, accent);
+  } else {
+    graphics_context_set_text_color(ctx, accent);
+    GFont f_lbl = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+    graphics_draw_text(ctx, sd->label, f_lbl,
+                       GRect(r.x + 2, r.y + (compact ? 0 : 2), r.w - 4, 15),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
 
-  // Value centered
-  graphics_context_set_text_color(ctx, pal->fg);
-  GFont f_val = fonts_get_system_font(compact ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD);
-  int val_y = r.y + (compact ? 14 : 18);
-  graphics_draw_text(ctx, sd->value, f_val,
-                     GRect(r.x + 2, val_y, r.w - 4, compact ? 16 : 22),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-
-  // Thin progress bar along bottom edge
-  int pad = compact ? 5 : 7;
-  int bar_w = r.w - pad * 2;
+  // Only draw progress bar when real percentage data is present (and not an image slot)
+  bool has_bar = (sd->pct >= 0 && !sd->is_image);
   int bar_h = compact ? 3 : 4;
-  int bar_y = r.y + r.h - bar_h - (compact ? 4 : 6);
-  if (bar_w > 6) {
+  int bar_y = r.y + r.h - bar_h - (compact ? 4 : 5);
+  if (has_bar) {
+    int pad = compact ? 5 : 7;
+    int bar_w = r.w - pad * 2;
+    if (bar_w > 6) {
 #if defined(PBL_COLOR)
-    graphics_context_set_fill_color(ctx, pal->track);
-    graphics_fill_rect(ctx, GRect(r.x + pad, bar_y, bar_w, bar_h), 1, GCornersAll);
+      graphics_context_set_fill_color(ctx, pal->track);
+      graphics_fill_rect(ctx, GRect(r.x + pad, bar_y, bar_w, bar_h), 1, GCornersAll);
 #else
-    graphics_context_set_stroke_color(ctx, pal->fg);
-    graphics_draw_rect(ctx, GRect(r.x + pad, bar_y, bar_w, bar_h));
+      graphics_context_set_stroke_color(ctx, pal->fg);
+      graphics_draw_rect(ctx, GRect(r.x + pad, bar_y, bar_w, bar_h));
 #endif
-    int pct = (sd->pct >= 0) ? sd->pct : 100;
-    int fill_w = (bar_w * pct) / 100;
-    if (fill_w < 2 && pct > 0) fill_w = 2;
-    if (fill_w > 0) {
-      graphics_context_set_fill_color(ctx, accent);
-      graphics_fill_rect(ctx, GRect(r.x + pad, bar_y, fill_w, bar_h), 1, GCornersAll);
+      int pct = sd->pct;
+      int fill_w = (bar_w * pct) / 100;
+      if (fill_w < 2 && pct > 0) fill_w = 2;
+      if (fill_w > 0) {
+        graphics_context_set_fill_color(ctx, accent);
+        graphics_fill_rect(ctx, GRect(r.x + pad, bar_y, fill_w, bar_h), 1, GCornersAll);
+      }
     }
+  }
+
+  int content_top = r.y + (compact ? 14 : 16);
+  int content_bot = has_bar ? (bar_y - 2) : (r.y + r.h - 3);
+  int content_h = content_bot - content_top;
+  if (content_h < 14) content_h = 14;
+  GRect content = GRect(r.x + 2, content_top, r.w - 4, content_h);
+
+  if (sd->is_image && s_slot_bitmaps[idx]) {
+    draw_slot_bitmap(ctx, content, s_slot_bitmaps[idx], s_slot_mono[idx], pal->fg);
+  } else {
+    draw_adaptive_value(ctx, content, sd->value, pal->fg, compact);
   }
 }
 
-static void draw_slot_circular(GContext *ctx, FaceRect r, const SlotData *sd,
-                               const ThemePalette *pal, GColor accent, bool compact) {
+static void draw_slot_circular(GContext *ctx, int idx, FaceRect r, const SlotData *sd,
+                               SlotStyle style, const ThemePalette *pal, GColor accent, bool compact) {
+  (void)compact;
   int diam = r.w;
-  int thick = compact ? 3 : 5;
+  int thick = (diam <= 44) ? 3 : 5;
   GRect ring = GRect(r.x, r.y, diam, diam);
   int32_t start = DEG_TO_TRIGANGLE(225);
   int32_t sweep = DEG_TO_TRIGANGLE(270);
 
+  if (sd->pct >= 0 && !sd->is_image) {
 #if defined(PBL_COLOR)
-  graphics_context_set_fill_color(ctx, pal->track);
-  graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, thick, start, start + sweep);
+    graphics_context_set_fill_color(ctx, pal->track);
+    graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, thick, start, start + sweep);
 #else
-  graphics_context_set_fill_color(ctx, pal->fg);
-  graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, 1, start, start + sweep);
+    graphics_context_set_fill_color(ctx, pal->fg);
+    graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, 1, start, start + sweep);
 #endif
+    int32_t end = start + (sweep * sd->pct) / 100;
+    graphics_context_set_fill_color(ctx, accent);
+    graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, thick, start, end);
+  } else {
+    graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(pal->pill_border, pal->fg));
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_draw_circle(ctx, GPoint(r.x + diam / 2, r.y + diam / 2), diam / 2 - 1);
+  }
 
-  int pct = (sd->pct >= 0) ? sd->pct : 100;
-  int32_t end = start + (sweep * pct) / 100;
-  graphics_context_set_fill_color(ctx, accent);
-  graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, thick, start, end);
+  GRect inner = grect_inset(ring, GEdgeInsets(thick + 2));
+  if (sd->is_image && s_slot_bitmaps[idx]) {
+    draw_slot_bitmap(ctx, inner, s_slot_bitmaps[idx], s_slot_mono[idx], pal->fg);
+  } else {
+    draw_adaptive_value(ctx, inner, sd->value, pal->fg, true);
+  }
 
-  graphics_context_set_text_color(ctx, pal->fg);
-  GFont f_val = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
-  graphics_draw_text(ctx, sd->value, f_val,
-                     GRect(r.x + 2, r.y + diam / 2 - 9, diam - 4, 18),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-
-  graphics_context_set_text_color(ctx, accent);
-  graphics_draw_text(ctx, sd->label, f_val,
-                     GRect(r.x, r.y + diam - 2, diam, 15),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  if (sd->builtin_mode != 0 && style == SLOT_STYLE_ICON) {
+    draw_builtin_icon(ctx, r.x + diam / 2, r.y + diam + 6,
+                      (SlotMode)sd->builtin_mode, accent);
+  } else {
+    graphics_context_set_text_color(ctx, accent);
+    GFont f_lbl = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+    graphics_draw_text(ctx, sd->label, f_lbl,
+                       GRect(r.x - 2, r.y + diam - 2, diam + 4, 15),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
 }
 
-static void draw_slot_hairline(GContext *ctx, FaceRect r, int idx, const SlotData *sd,
-                               const ThemePalette *pal, GColor accent, bool compact) {
-  if (idx > 0) {
+static void draw_slot_hairline(GContext *ctx, int slot_idx, int col, FaceRect r, const SlotData *sd,
+                               SlotStyle style, const ThemePalette *pal, GColor accent, bool compact) {
+  if (col > 0) {
     graphics_context_set_fill_color(ctx, pal->rule);
     graphics_fill_rect(ctx, GRect(r.x, r.y + 4, 1, r.h - 10), 0, GCornerNone);
   }
-  graphics_context_set_text_color(ctx, accent);
-  GFont f_lbl = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
-  graphics_draw_text(ctx, sd->label, f_lbl,
-                     GRect(r.x + 2, r.y + 2, r.w - 4, 16),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  graphics_context_set_text_color(ctx, pal->fg);
-  GFont f_val = fonts_get_system_font(compact ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD);
-  graphics_draw_text(ctx, sd->value, f_val,
-                     GRect(r.x + 2, r.y + (compact ? 18 : 20), r.w - 4, compact ? 18 : 22),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  if (sd->builtin_mode != 0 && style == SLOT_STYLE_ICON) {
+    draw_builtin_icon(ctx, r.x + r.w / 2, r.y + 8, (SlotMode)sd->builtin_mode, accent);
+  } else {
+    graphics_context_set_text_color(ctx, accent);
+    GFont f_lbl = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+    graphics_draw_text(ctx, sd->label, f_lbl,
+                       GRect(r.x + 2, r.y + 1, r.w - 4, 15),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
+  int content_top = r.y + 16;
+  int content_h = r.h - 18;
+  if (content_h < 14) content_h = 14;
+  GRect content = GRect(r.x + 2, content_top, r.w - 4, content_h);
+  if (sd->is_image && s_slot_bitmaps[slot_idx]) {
+    draw_slot_bitmap(ctx, content, s_slot_bitmaps[slot_idx], s_slot_mono[slot_idx], pal->fg);
+  } else {
+    draw_adaptive_value(ctx, content, sd->value, pal->fg, compact);
+  }
+}
+
+static void draw_page_indicator(GContext *ctx, int cx, int y, uint8_t page, const ThemePalette *pal) {
+  const int pill_w = 14;
+  const int dot_w  = 3;
+  const int h      = 3;
+  const int gap    = 4;
+  const int total  = pill_w + gap + dot_w;
+  const int x0     = cx - total / 2;
+  GColor inactive  = PBL_IF_COLOR_ELSE(pal->dim, pal->fg);
+
+  if (page == 0) {
+    graphics_context_set_fill_color(ctx, pal->date);
+    graphics_fill_rect(ctx, GRect(x0, y, pill_w, h), 1, GCornersAll);
+    graphics_context_set_fill_color(ctx, inactive);
+    graphics_fill_rect(ctx, GRect(x0 + pill_w + gap, y, dot_w, h), 1, GCornersAll);
+  } else {
+    graphics_context_set_fill_color(ctx, inactive);
+    graphics_fill_rect(ctx, GRect(x0, y, dot_w, h), 1, GCornersAll);
+    graphics_context_set_fill_color(ctx, pal->date);
+    graphics_fill_rect(ctx, GRect(x0 + dot_w + gap, y, pill_w, h), 1, GCornersAll);
+  }
 }
 
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
@@ -329,32 +577,78 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
 
   if (geo.quick_view) return;
 
-  // Subtle accent bar under time in Bento mode
-  if (s_layout == LAYOUT_BENTO) {
-    int bw = full.size.w / 6;
-    graphics_context_set_fill_color(ctx, pal.date);
-    graphics_fill_rect(ctx, GRect((full.size.w - bw) / 2, geo.slots[1].y - 6, bw, 2), 0, GCornerNone);
-  } else if (s_layout == LAYOUT_HAIRLINE) {
+  // Subtle page indicator (when wrist-flick paging is enabled) or accent bar
+  if (s_layout == LAYOUT_HAIRLINE) {
     int pad = is_round ? 22 : (compact ? 6 : 8);
     graphics_context_set_fill_color(ctx, pal.rule);
     graphics_fill_rect(ctx, GRect(pad, geo.rule_y, full.size.w - pad * 2, 1), 0, GCornerNone);
+    if (s_flick_mode != FLICK_OFF) {
+      draw_page_indicator(ctx, full.size.w / 2, geo.rule_y - 6, s_page, &pal);
+    }
+  } else if (s_flick_mode != FLICK_OFF) {
+    draw_page_indicator(ctx, full.size.w / 2, geo.slots[1].y - 6, s_page, &pal);
+  } else if (s_layout == LAYOUT_BENTO) {
+    int bw = full.size.w / 6;
+    graphics_context_set_fill_color(ctx, pal.date);
+    graphics_fill_rect(ctx, GRect((full.size.w - bw) / 2, geo.slots[1].y - 6, bw, 2), 0, GCornerNone);
   }
 
-  // 3. Bottom 3 Complication Slots
+  // 3. Bottom 3 Complication Slots (active page)
   int32_t now_epoch = (int32_t)time(NULL);
   int week_num = current_week_number(&s_now);
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < SLOTS_PER_PAGE; i++) {
+    int slot_idx = s_page * SLOTS_PER_PAGE + i;
     SlotData sd;
-    resolve_slot_display(i, (SlotMode)s_slot_modes[i], &s_plugin_slots[i],
+    resolve_slot_display(slot_idx, (SlotMode)s_slot_modes[slot_idx], &s_plugin_slots[slot_idx],
                          now_epoch, s_battery, s_steps, s_hr, week_num,
                          s_bt_connected, &sd);
     if (s_layout == LAYOUT_BENTO) {
-      draw_slot_bento(ctx, geo.slots[i], &sd, &pal, pal.accents[i], compact);
+      draw_slot_bento(ctx, slot_idx, geo.slots[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
     } else if (s_layout == LAYOUT_CIRCULAR) {
-      draw_slot_circular(ctx, geo.slots[i], &sd, &pal, pal.accents[i], compact);
+      draw_slot_circular(ctx, slot_idx, geo.slots[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
     } else {
-      draw_slot_hairline(ctx, geo.slots[i], i, &sd, &pal, pal.accents[i], compact);
+      draw_slot_hairline(ctx, slot_idx, i, geo.slots[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
     }
+  }
+}
+
+static void cancel_page_timer(void) {
+  if (s_page_timer) {
+    app_timer_cancel(s_page_timer);
+    s_page_timer = NULL;
+  }
+}
+
+static void page_return_timer_cb(void *ctx) {
+  (void)ctx;
+  s_page_timer = NULL;
+  if (s_page != 0) {
+    s_page = 0;
+    if (s_canvas) layer_mark_dirty(s_canvas);
+  }
+}
+
+static void accel_tap_handler(AccelAxisType axis, int32_t direction) {
+  (void)axis;
+  (void)direction;
+  if (s_flick_mode == FLICK_OFF) return;
+  cancel_page_timer();
+  s_page = (s_page == 0) ? 1 : 0;
+  if (s_page == 1 && s_flick_mode == FLICK_AUTO_RETURN) {
+    s_page_timer = app_timer_register(FLICK_RETURN_MS, page_return_timer_cb, NULL);
+  }
+  if (s_canvas) layer_mark_dirty(s_canvas);
+}
+
+static void sync_tap_subscription(void) {
+  if (s_flick_mode != FLICK_OFF && !s_tap_subscribed) {
+    accel_tap_service_subscribe(accel_tap_handler);
+    s_tap_subscribed = true;
+  } else if (s_flick_mode == FLICK_OFF && s_tap_subscribed) {
+    accel_tap_service_unsubscribe();
+    s_tap_subscribed = false;
+    cancel_page_timer();
+    s_page = 0;
   }
 }
 
@@ -390,6 +684,8 @@ static void read_slot_tuple(DictionaryIterator *it, int idx,
   if ((t = dict_find(it, k_val))) {
     strncpy(s_plugin_slots[idx].value, t->value->cstring, sizeof(s_plugin_slots[idx].value) - 1);
     s_plugin_slots[idx].value[sizeof(s_plugin_slots[idx].value) - 1] = '\0';
+    s_plugin_slots[idx].is_image = 0;
+    clear_slot_bitmap(idx);
     *dirty = true;
   }
   if ((t = dict_find(it, k_pct))) {
@@ -404,21 +700,75 @@ static void read_slot_tuple(DictionaryIterator *it, int idx,
 }
 
 static void inbox_received(DictionaryIterator *it, void *ctx) {
+  if (dict_find(it, MESSAGE_KEY_HELLO)) {
+    send_icon_size();
+    return;
+  }
+
   bool dirty = false;
   Tuple *t;
-  if ((t = dict_find(it, MESSAGE_KEY_THEME)))      { s_theme = clamp_enum(t->value->int32, THEME_MAX, THEME_OBSIDIAN); dirty = true; }
-  if ((t = dict_find(it, MESSAGE_KEY_LAYOUT)))     { s_layout = clamp_enum(t->value->int32, LAYOUT_MAX, LAYOUT_BENTO); dirty = true; }
-  if ((t = dict_find(it, MESSAGE_KEY_DATE_FMT)))   { s_date_fmt = clamp_enum(t->value->int32, 2, 0); dirty = true; }
-  if ((t = dict_find(it, MESSAGE_KEY_SLOT0_MODE))) { s_slot_modes[0] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
-  if ((t = dict_find(it, MESSAGE_KEY_SLOT1_MODE))) { s_slot_modes[1] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
-  if ((t = dict_find(it, MESSAGE_KEY_SLOT2_MODE))) { s_slot_modes[2] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
 
-  read_slot_tuple(it, 0, MESSAGE_KEY_SLOT0_LABEL, MESSAGE_KEY_SLOT0_VALUE,
-                  MESSAGE_KEY_SLOT0_PCT, MESSAGE_KEY_SLOT0_EXPIRES, &dirty);
-  read_slot_tuple(it, 1, MESSAGE_KEY_SLOT1_LABEL, MESSAGE_KEY_SLOT1_VALUE,
-                  MESSAGE_KEY_SLOT1_PCT, MESSAGE_KEY_SLOT1_EXPIRES, &dirty);
-  read_slot_tuple(it, 2, MESSAGE_KEY_SLOT2_LABEL, MESSAGE_KEY_SLOT2_VALUE,
-                  MESSAGE_KEY_SLOT2_PCT, MESSAGE_KEY_SLOT2_EXPIRES, &dirty);
+  // Handle incoming 4-bpp palettized plugin bitmap
+  Tuple *img_slot_t = dict_find(it, MESSAGE_KEY_IMG_SLOT);
+  if (img_slot_t) {
+    int idx = (int)img_slot_t->value->int32;
+    if (idx >= 0 && idx < SLOT_COUNT) {
+      Tuple *w_t   = dict_find(it, MESSAGE_KEY_IMG_WIDTH);
+      Tuple *h_t   = dict_find(it, MESSAGE_KEY_IMG_HEIGHT);
+      Tuple *pal_t = dict_find(it, MESSAGE_KEY_IMG_PALETTE);
+      Tuple *px_t  = dict_find(it, MESSAGE_KEY_IMG_PIXELS);
+      if (w_t && h_t && pal_t && px_t) {
+        set_slot_bitmap(idx, w_t, h_t, pal_t, px_t);
+        s_plugin_slots[idx].is_image = s_slot_bitmaps[idx] ? 1 : 0;
+        s_plugin_slots[idx].pct = -1;
+      }
+      if ((t = dict_find(it, MESSAGE_KEY_IMG_LABEL))) {
+        strncpy(s_plugin_slots[idx].label, t->value->cstring, sizeof(s_plugin_slots[idx].label) - 1);
+        s_plugin_slots[idx].label[sizeof(s_plugin_slots[idx].label) - 1] = '\0';
+      }
+      if ((t = dict_find(it, MESSAGE_KEY_IMG_FALLBACK))) {
+        strncpy(s_plugin_slots[idx].value, t->value->cstring, sizeof(s_plugin_slots[idx].value) - 1);
+        s_plugin_slots[idx].value[sizeof(s_plugin_slots[idx].value) - 1] = '\0';
+      }
+      if ((t = dict_find(it, MESSAGE_KEY_IMG_EXPIRES))) {
+        s_plugin_slots[idx].expires_at = (int32_t)t->value->int32;
+      }
+      dirty = true;
+    }
+  }
+
+  // Handle indexed text/numeric plugin slot update
+  Tuple *slot_idx_t = dict_find(it, MESSAGE_KEY_SLOT_IDX);
+  if (slot_idx_t) {
+    int idx = (int)slot_idx_t->value->int32;
+    if (idx >= 0 && idx < SLOT_COUNT) {
+      read_slot_tuple(it, idx, MESSAGE_KEY_SLOT_LABEL, MESSAGE_KEY_SLOT_VALUE,
+                      MESSAGE_KEY_SLOT_PCT, MESSAGE_KEY_SLOT_EXPIRES, &dirty);
+    }
+  }
+
+  if ((t = dict_find(it, MESSAGE_KEY_THEME)))       { s_theme = clamp_enum(t->value->int32, THEME_MAX, THEME_OBSIDIAN); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_LAYOUT)))      { s_layout = clamp_enum(t->value->int32, LAYOUT_MAX, LAYOUT_BENTO); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_DATE_FMT)))    { s_date_fmt = clamp_enum(t->value->int32, 2, 0); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_FLICK_MODE)))  {
+    s_flick_mode = clamp_enum(t->value->int32, FLICK_MODE_MAX, FLICK_AUTO_RETURN);
+    sync_tap_subscription();
+    dirty = true;
+  }
+
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT0_MODE)))  { s_slot_modes[0] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT1_MODE)))  { s_slot_modes[1] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT2_MODE)))  { s_slot_modes[2] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT3_MODE)))  { s_slot_modes[3] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT4_MODE)))  { s_slot_modes[4] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT5_MODE)))  { s_slot_modes[5] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
+
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT0_STYLE))) { s_slot_styles[0] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT1_STYLE))) { s_slot_styles[1] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT2_STYLE))) { s_slot_styles[2] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT3_STYLE))) { s_slot_styles[3] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT4_STYLE))) { s_slot_styles[4] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_SLOT5_STYLE))) { s_slot_styles[5] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
 
   if (dirty) {
     save_state();
@@ -448,6 +798,7 @@ static void window_load(Window *w) {
   unobstructed_area_service_subscribe((UnobstructedAreaHandlers){
     .change = unobstructed_change,
   }, NULL);
+  send_icon_size();
 }
 
 static void window_unload(Window *w) {
@@ -456,6 +807,7 @@ static void window_unload(Window *w) {
   s_canvas = NULL;
   fonts_unload_custom_font(s_time_font);
   s_time_font = NULL;
+  for (int i = 0; i < SLOT_COUNT; i++) clear_slot_bitmap(i);
 }
 
 static void init(void) {
@@ -478,12 +830,18 @@ static void init(void) {
   connection_service_subscribe((ConnectionHandlers){
     .pebble_app_connection_handler = bt_handler,
   });
+  sync_tap_subscription();
 
   app_message_register_inbox_received(inbox_received);
-  app_message_open(512, 64);
+  app_message_open(app_message_inbox_size_maximum(), 64);
 }
 
 static void deinit(void) {
+  cancel_page_timer();
+  if (s_tap_subscribed) {
+    accel_tap_service_unsubscribe();
+    s_tap_subscribed = false;
+  }
   tick_timer_service_unsubscribe();
   battery_state_service_unsubscribe();
   connection_service_unsubscribe();
