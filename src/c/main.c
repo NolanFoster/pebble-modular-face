@@ -24,6 +24,7 @@ _Static_assert(sizeof(SlotData) * SLOTS_PER_PAGE <= PERSIST_DATA_MAX_LENGTH, "Sl
 static Window   *s_window;
 static Layer    *s_canvas;
 static GFont     s_time_font;
+static GFont     s_full_time_font;
 static GBitmap  *s_slot_bitmaps[SLOT_COUNT];
 static uint8_t   s_slot_mono[SLOT_COUNT];
 
@@ -510,20 +511,42 @@ static void draw_page_indicator(GContext *ctx, int cx, int y, uint8_t page, cons
   const int dot_w  = 3;
   const int h      = 3;
   const int gap    = 4;
-  const int total  = pill_w + gap + dot_w;
-  const int x0     = cx - total / 2;
+  const int total  = pill_w + (PAGE_COUNT - 1) * dot_w + (PAGE_COUNT - 1) * gap;
+  int x            = cx - total / 2;
   GColor inactive  = PBL_IF_COLOR_ELSE(pal->dim, pal->fg);
 
-  if (page == 0) {
-    graphics_context_set_fill_color(ctx, pal->date);
-    graphics_fill_rect(ctx, GRect(x0, y, pill_w, h), 1, GCornersAll);
-    graphics_context_set_fill_color(ctx, inactive);
-    graphics_fill_rect(ctx, GRect(x0 + pill_w + gap, y, dot_w, h), 1, GCornersAll);
-  } else {
-    graphics_context_set_fill_color(ctx, inactive);
-    graphics_fill_rect(ctx, GRect(x0, y, dot_w, h), 1, GCornersAll);
-    graphics_context_set_fill_color(ctx, pal->date);
-    graphics_fill_rect(ctx, GRect(x0 + dot_w + gap, y, pill_w, h), 1, GCornersAll);
+  for (uint8_t i = 0; i < PAGE_COUNT; i++) {
+    int seg_w = (i == page) ? pill_w : dot_w;
+    graphics_context_set_fill_color(ctx, (i == page) ? pal->date : inactive);
+    graphics_fill_rect(ctx, GRect(x, y, seg_w, h), 1, GCornersAll);
+    x += seg_w + gap;
+  }
+}
+
+static void draw_full_screen_time(GContext *ctx, int w, int h, bool is_round,
+                                  GFont font, const char *hh, const char *mm,
+                                  const ThemePalette *pal) {
+  GSize sh = graphics_text_layout_get_content_size(
+    hh, font, GRect(0, 0, w, 200), GTextOverflowModeFill, GTextAlignmentLeft);
+  GSize sm = graphics_text_layout_get_content_size(
+    mm, font, GRect(0, 0, w, 200), GTextOverflowModeFill, GTextAlignmentLeft);
+
+  FullClockGeometry fg = compute_full_clock_geometry(w, h, is_round, sh.h);
+  int hx = (w - sh.w) / 2;
+  int hy = fg.hour_cy - sh.h / 2 - (sh.h / 10);
+  int mx = (w - sm.w) / 2;
+  int my = fg.min_cy - sm.h / 2 - (sm.h / 10);
+
+  graphics_context_set_text_color(ctx, pal->fg);
+  graphics_draw_text(ctx, hh, font, GRect(hx, hy, sh.w + 8, sh.h + 32),
+                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+
+  graphics_context_set_text_color(ctx, pal->date);
+  graphics_draw_text(ctx, mm, font, GRect(mx, my, sm.w + 8, sm.h + 32),
+                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+
+  if (s_flick_mode != FLICK_OFF) {
+    draw_page_indicator(ctx, w / 2, fg.indicator_y, s_page, pal);
   }
 }
 
@@ -546,6 +569,26 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   graphics_fill_radial(ctx, grect_inset(full, GEdgeInsets(3)), GOvalScaleModeFitCircle, 1, 0, TRIG_MAX_ANGLE);
 #endif
 
+  char hh[4], mm[4];
+  int hr = s_now.tm_hour;
+  if (!clock_is_24h_style()) {
+    hr = hr % 12;
+    if (hr == 0) hr = 12;
+  }
+  snprintf(hh, sizeof(hh), clock_is_24h_style() ? "%02d" : "%d", hr);
+  snprintf(mm, sizeof(mm), "%02d", s_now.tm_min);
+
+  // Page 3: Full-screen stacked clock for maximum legibility
+  if (!geo.quick_view && s_page == PAGE_FULL_CLOCK) {
+    if (!s_bt_connected && !is_round) {
+      graphics_context_set_stroke_color(ctx, pal.date);
+      graphics_draw_circle(ctx, GPoint(full.size.w - 10, 10), 3);
+    }
+    draw_full_screen_time(ctx, full.size.w, full.size.h, is_round,
+                          s_full_time_font, hh, mm, &pal);
+    return;
+  }
+
   // 1. Top Date
   char date_buf[24];
   fmt_date_string(s_now.tm_wday, s_now.tm_mon, s_now.tm_mday,
@@ -564,14 +607,6 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   }
 
   // 2. Middle Extra-Tall Antonio Time
-  char hh[4], mm[4];
-  int hr = s_now.tm_hour;
-  if (!clock_is_24h_style()) {
-    hr = hr % 12;
-    if (hr == 0) hr = 12;
-  }
-  snprintf(hh, sizeof(hh), clock_is_24h_style() ? "%02d" : "%d", hr);
-  snprintf(mm, sizeof(mm), "%02d", s_now.tm_min);
   int time_cy = geo.time_y + geo.time_h / 2;
   draw_tall_time(ctx, full.size.w, time_cy, s_time_font, hh, mm, pal.fg, pal.date);
 
@@ -596,8 +631,9 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   // 3. Bottom 3 Complication Slots (active page)
   int32_t now_epoch = (int32_t)time(NULL);
   int week_num = current_week_number(&s_now);
+  uint8_t slot_page = (s_page < 2) ? s_page : 0;
   for (int i = 0; i < SLOTS_PER_PAGE; i++) {
-    int slot_idx = s_page * SLOTS_PER_PAGE + i;
+    int slot_idx = slot_page * SLOTS_PER_PAGE + i;
     SlotData sd;
     resolve_slot_display(slot_idx, (SlotMode)s_slot_modes[slot_idx], &s_plugin_slots[slot_idx],
                          now_epoch, s_battery, s_steps, s_hr, week_num,
@@ -633,8 +669,8 @@ static void accel_tap_handler(AccelAxisType axis, int32_t direction) {
   (void)direction;
   if (s_flick_mode == FLICK_OFF) return;
   cancel_page_timer();
-  s_page = (s_page == 0) ? 1 : 0;
-  if (s_page == 1 && s_flick_mode == FLICK_AUTO_RETURN) {
+  s_page = next_flick_page(s_page, (FlickMode)s_flick_mode);
+  if (s_page != PAGE_SLOTS_1 && s_flick_mode == FLICK_AUTO_RETURN) {
     s_page_timer = app_timer_register(FLICK_RETURN_MS, page_return_timer_cb, NULL);
   }
   if (s_canvas) layer_mark_dirty(s_canvas);
@@ -788,10 +824,23 @@ static uint32_t time_font_resource_id(void) {
 #endif
 }
 
+static uint32_t full_time_font_resource_id(void) {
+#if defined(PBL_PLATFORM_EMERY)
+  return RESOURCE_ID_FONT_TIME_FULL_112;
+#elif defined(PBL_PLATFORM_GABBRO)
+  return RESOURCE_ID_FONT_TIME_FULL_116;
+#elif defined(PBL_PLATFORM_CHALK)
+  return RESOURCE_ID_FONT_TIME_FULL_76;
+#else
+  return RESOURCE_ID_FONT_TIME_FULL_80;
+#endif
+}
+
 static void window_load(Window *w) {
   Layer *root = window_get_root_layer(w);
   GRect b = layer_get_bounds(root);
   s_time_font = fonts_load_custom_font(resource_get_handle(time_font_resource_id()));
+  s_full_time_font = fonts_load_custom_font(resource_get_handle(full_time_font_resource_id()));
   s_canvas = layer_create(b);
   layer_set_update_proc(s_canvas, canvas_update_proc);
   layer_add_child(root, s_canvas);
@@ -807,6 +856,8 @@ static void window_unload(Window *w) {
   s_canvas = NULL;
   fonts_unload_custom_font(s_time_font);
   s_time_font = NULL;
+  fonts_unload_custom_font(s_full_time_font);
+  s_full_time_font = NULL;
   for (int i = 0; i < SLOT_COUNT; i++) clear_slot_bitmap(i);
 }
 

@@ -11,6 +11,56 @@ void test_clamp_enum(void) {
   TEST_ASSERT_EQUAL_UINT8(2, clamp_enum(99, 3, 2));
 }
 
+void test_next_flick_page(void) {
+  // Auto-return and toggle both cycle Page 1 -> Page 2 -> Full-Screen Clock -> Page 1
+  TEST_ASSERT_EQUAL_UINT8(PAGE_SLOTS_2, next_flick_page(PAGE_SLOTS_1, FLICK_AUTO_RETURN));
+  TEST_ASSERT_EQUAL_UINT8(PAGE_FULL_CLOCK, next_flick_page(PAGE_SLOTS_2, FLICK_AUTO_RETURN));
+  TEST_ASSERT_EQUAL_UINT8(PAGE_SLOTS_1, next_flick_page(PAGE_FULL_CLOCK, FLICK_AUTO_RETURN));
+
+  TEST_ASSERT_EQUAL_UINT8(PAGE_SLOTS_2, next_flick_page(PAGE_SLOTS_1, FLICK_TOGGLE));
+  TEST_ASSERT_EQUAL_UINT8(PAGE_FULL_CLOCK, next_flick_page(PAGE_SLOTS_2, FLICK_TOGGLE));
+  TEST_ASSERT_EQUAL_UINT8(PAGE_SLOTS_1, next_flick_page(PAGE_FULL_CLOCK, FLICK_TOGGLE));
+
+  // Flick off always resets to Page 1
+  TEST_ASSERT_EQUAL_UINT8(PAGE_SLOTS_1, next_flick_page(PAGE_SLOTS_1, FLICK_OFF));
+  TEST_ASSERT_EQUAL_UINT8(PAGE_SLOTS_1, next_flick_page(PAGE_SLOTS_2, FLICK_OFF));
+  TEST_ASSERT_EQUAL_UINT8(PAGE_SLOTS_1, next_flick_page(PAGE_FULL_CLOCK, FLICK_OFF));
+
+  // Out-of-range current page safely wraps to Page 1
+  TEST_ASSERT_EQUAL_UINT8(PAGE_SLOTS_1, next_flick_page(99, FLICK_AUTO_RETURN));
+}
+
+void test_compute_full_clock_geometry(void) {
+  // Basalt/Diorite/Flint (144x168 rect, font 80)
+  FullClockGeometry ba = compute_full_clock_geometry(144, 168, false, 80);
+  TEST_ASSERT_TRUE(ba.hour_cy > 0);
+  TEST_ASSERT_TRUE(ba.min_cy > ba.hour_cy);
+  TEST_ASSERT_TRUE(ba.min_cy - ba.hour_cy >= 74);
+  TEST_ASSERT_TRUE(ba.min_cy < ba.indicator_y);
+  TEST_ASSERT_TRUE(ba.indicator_y < 168);
+
+  // Chalk (180x180 round, font 76)
+  FullClockGeometry ch = compute_full_clock_geometry(180, 180, true, 76);
+  TEST_ASSERT_TRUE(ch.hour_cy > 0);
+  TEST_ASSERT_TRUE(ch.min_cy - ch.hour_cy >= 70);
+  TEST_ASSERT_TRUE(ch.min_cy < ch.indicator_y);
+  TEST_ASSERT_TRUE(ch.indicator_y < 180);
+
+  // Emery (200x228 rect, font 112)
+  FullClockGeometry em = compute_full_clock_geometry(200, 228, false, 112);
+  TEST_ASSERT_TRUE(em.hour_cy > 0);
+  TEST_ASSERT_TRUE(em.min_cy - em.hour_cy >= 104);
+  TEST_ASSERT_TRUE(em.min_cy < em.indicator_y);
+  TEST_ASSERT_TRUE(em.indicator_y < 228);
+
+  // Gabbro (260x260 round, font 116)
+  FullClockGeometry gb = compute_full_clock_geometry(260, 260, true, 116);
+  TEST_ASSERT_TRUE(gb.hour_cy > 0);
+  TEST_ASSERT_TRUE(gb.min_cy - gb.hour_cy >= 108);
+  TEST_ASSERT_TRUE(gb.min_cy < gb.indicator_y);
+  TEST_ASSERT_TRUE(gb.indicator_y < 260);
+}
+
 void test_compute_face_geometry_emery_and_round(void) {
   FaceGeometry em = compute_face_geometry(200, 228, 228, false, LAYOUT_BENTO);
   TEST_ASSERT_FALSE(em.quick_view);
@@ -140,6 +190,8 @@ void test_resolve_slot_display_plugin_and_fallback(void) {
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_clamp_enum);
+  RUN_TEST(test_next_flick_page);
+  RUN_TEST(test_compute_full_clock_geometry);
   RUN_TEST(test_compute_face_geometry_emery_and_round);
   RUN_TEST(test_fmt_date_and_steps);
   RUN_TEST(test_resolve_slot_display_plugin_and_fallback);
