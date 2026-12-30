@@ -2,7 +2,7 @@
   "name": "pebble-modular-face",
   "author": "Nolan Foster <nolanfoster@gmail.com>",
   "version": "1.0.0",
-  "keywords": ["pebble-watchface", "complications", "plugins"],
+  "keywords": ["pebble-app"],
   "private": true,
   "scripts": {
     "test": "jest",
