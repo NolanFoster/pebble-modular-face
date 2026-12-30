@@ -58,18 +58,16 @@
         },
         {
           "type": "font",
-          "name": "FONT_TIME_88",
+          "name": "FONT_TIME_104",
           "file": "fonts/Antonio-Regular.ttf",
           "characterRegex": "[0-9:]",
-          "compatibility": "2.7",
           "targetPlatforms": ["emery"]
         },
         {
           "type": "font",
-          "name": "FONT_TIME_104",
+          "name": "FONT_TIME_108",
           "file": "fonts/Antonio-Regular.ttf",
           "characterRegex": "[0-9:]",
-          "compatibility": "2.7",
           "targetPlatforms": ["gabbro"]
         },
         {
@@ -77,7 +75,6 @@
           "name": "FONT_TIME_64",
           "file": "fonts/Antonio-Regular.ttf",
           "characterRegex": "[0-9:]",
-          "compatibility": "2.7",
           "targetPlatforms": ["basalt", "diorite", "flint"]
         },
         {
@@ -85,7 +82,6 @@
           "name": "FONT_TIME_68",
           "file": "fonts/Antonio-Regular.ttf",
           "characterRegex": "[0-9:]",
-          "compatibility": "2.7",
           "targetPlatforms": ["chalk"]
         }
       ]

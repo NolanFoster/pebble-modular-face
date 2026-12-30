@@ -144,31 +144,32 @@ static void draw_tall_time(GContext *ctx, int w, int cy, GFont font,
                            const char *hh, const char *mm,
                            GColor fg, GColor colon_col) {
   GSize sh = graphics_text_layout_get_content_size(
-    hh, font, GRect(0, 0, w, 140), GTextOverflowModeFill, GTextAlignmentLeft);
+    hh, font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
   GSize sc = graphics_text_layout_get_content_size(
-    ":", font, GRect(0, 0, w, 140), GTextOverflowModeFill, GTextAlignmentLeft);
+    ":", font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
   GSize sm = graphics_text_layout_get_content_size(
-    mm, font, GRect(0, 0, w, 140), GTextOverflowModeFill, GTextAlignmentLeft);
+    mm, font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
 
-  int col_gap = sc.w - (sc.w / 6);
+  int col_gap = (sc.w * 2) / 3;
   if (col_gap < 6) col_gap = 6;
   int total_w = sh.w + col_gap + sm.w;
   int x = (w - total_w) / 2;
   int y = cy - sh.h / 2 - (sh.h / 10);
 
   graphics_context_set_text_color(ctx, fg);
-  graphics_draw_text(ctx, hh, font, GRect(x, y, sh.w + 4, sh.h + 12),
+  graphics_draw_text(ctx, hh, font, GRect(x, y, sh.w + 8, sh.h + 24),
                      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
   x += sh.w;
 
-  // Optically lifted, accent-tinted colon
+  // Optically lifted, accent-tinted colon centered inside the tighter gap
   graphics_context_set_text_color(ctx, colon_col);
-  graphics_draw_text(ctx, ":", font, GRect(x - (sc.w / 12), y - (sh.h / 14), sc.w + 4, sc.h + 12),
+  int col_x = x + (col_gap - sc.w) / 2;
+  graphics_draw_text(ctx, ":", font, GRect(col_x, y - (sh.h / 14), sc.w + 8, sc.h + 24),
                      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
   x += col_gap;
 
   graphics_context_set_text_color(ctx, fg);
-  graphics_draw_text(ctx, mm, font, GRect(x, y, sm.w + 4, sm.h + 12),
+  graphics_draw_text(ctx, mm, font, GRect(x, y, sm.w + 8, sm.h + 24),
                      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 }
 
@@ -427,9 +428,9 @@ static void inbox_received(DictionaryIterator *it, void *ctx) {
 
 static uint32_t time_font_resource_id(void) {
 #if defined(PBL_PLATFORM_EMERY)
-  return RESOURCE_ID_FONT_TIME_88;
-#elif defined(PBL_PLATFORM_GABBRO)
   return RESOURCE_ID_FONT_TIME_104;
+#elif defined(PBL_PLATFORM_GABBRO)
+  return RESOURCE_ID_FONT_TIME_108;
 #elif defined(PBL_PLATFORM_CHALK)
   return RESOURCE_ID_FONT_TIME_68;
 #else
