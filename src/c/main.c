@@ -1,5 +1,6 @@
 #include <pebble.h>
 #include "layout.h"
+#include "antonio_aa.h"
 
 #define PERSIST_KEY_CFG    1
 #define PERSIST_KEY_PAGE0  2
@@ -25,7 +26,6 @@ _Static_assert(sizeof(SlotData) * SLOTS_PER_PAGE <= PERSIST_DATA_MAX_LENGTH, "Sl
 
 static Window      *s_window;
 static Layer       *s_canvas;
-static GFont        s_time_font;
 static GBitmap     *s_slot_bitmaps[SLOT_COUNT];
 static uint8_t      s_slot_mono[SLOT_COUNT];
 
@@ -238,37 +238,135 @@ static int current_week_number(const struct tm *tm) {
   return (w >= 1 && w <= 53) ? w : 1;
 }
 
-static void draw_tall_time(GContext *ctx, int w, int cy, GFont font,
-                           const char *hh, const char *mm,
-                           GColor fg, GColor colon_col) {
-  GSize sh = graphics_text_layout_get_content_size(
-    hh, font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
-  GSize sc = graphics_text_layout_get_content_size(
-    ":", font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
-  GSize sm = graphics_text_layout_get_content_size(
-    mm, font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
+static int aa_measure_str(const AaFontSet *fs, const char *str) {
+  int total = 0;
+  for (int i = 0; str[i] != '\0'; i++) {
+    char ch = str[i];
+    if (ch >= '0' && ch <= '9') {
+      total += fs->glyphs[ch - '0'].advance;
+    }
+  }
+  return total;
+}
 
-  int col_gap = (sc.w * 2) / 3;
-  if (col_gap < 6) col_gap = 6;
-  int total_w = sh.w + col_gap + sm.w;
-  int x = (w - total_w) / 2;
-  int y = cy - sh.h / 2 - (sh.h / 10);
+static void aa_blit_glyph(GBitmap *fb, int screen_h, const AaFontSet *fs,
+                          int digit, int pen_x, int top_y,
+                          const GColor shades[4]) {
+  if (digit < 0 || digit > 9) return;
+  const AaGlyph *g = &fs->glyphs[digit];
+  if (g->width == 0 || g->height == 0) return;
 
-  graphics_context_set_text_color(ctx, fg);
-  graphics_draw_text(ctx, hh, font, GRect(x, y, sh.w + 8, sh.h + 24),
-                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-  x += sh.w;
+  const int base_x = pen_x + g->left;
+  const int base_y = top_y + g->top_offset;
+  const uint8_t *p = fs->rle + g->offset;
+  const uint8_t *end = p + g->length;
 
-  // Optically lifted, accent-tinted colon centered inside the tighter gap
-  graphics_context_set_text_color(ctx, colon_col);
-  int col_x = x + (col_gap - sc.w) / 2;
-  graphics_draw_text(ctx, ":", font, GRect(col_x, y - (sh.h / 14), sc.w + 8, sc.h + 24),
-                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-  x += col_gap;
+  int lx = 0;
+  int ly = 0;
+  int cur_y = -1;
+  GBitmapDataRowInfo row = { 0 };
 
-  graphics_context_set_text_color(ctx, fg);
-  graphics_draw_text(ctx, mm, font, GRect(x, y, sm.w + 8, sm.h + 24),
-                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+  while (p < end && ly < g->height) {
+    uint8_t byte = *p++;
+    uint8_t shade = byte >> 6;
+    int run = byte & 0x3F;
+    while (run > 0 && ly < g->height) {
+      int seg = g->width - lx;
+      if (seg > run) seg = run;
+
+      if (shade != 0) {
+        int y = base_y + ly;
+        if (y >= 0 && y < screen_h) {
+          if (y != cur_y) {
+            row = gbitmap_get_data_row_info(fb, (uint16_t)y);
+            cur_y = y;
+          }
+          int x0 = base_x + lx;
+          int x1 = x0 + seg - 1;
+          if (x0 < row.min_x) x0 = row.min_x;
+          if (x1 > row.max_x) x1 = row.max_x;
+#if defined(PBL_COLOR)
+          uint8_t argb = shades[shade].argb;
+          for (int x = x0; x <= x1; x++) {
+            row.data[x] = argb;
+          }
+#else
+          if (shade >= 2) {
+            bool is_white = gcolor_equal(shades[3], GColorWhite);
+            for (int x = x0; x <= x1; x++) {
+              uint8_t mask = (uint8_t)(1 << (x & 7));
+              if (is_white) row.data[x >> 3] |= mask;
+              else row.data[x >> 3] &= (uint8_t)~mask;
+            }
+          }
+#endif
+        }
+      }
+
+      lx += seg;
+      run -= seg;
+      if (lx >= g->width) {
+        lx = 0;
+        ly++;
+      }
+    }
+  }
+}
+
+static void draw_aa_time(GContext *ctx, int screen_w, int screen_h, int cy,
+                         const AaFontSet *fs, const char *hh, const char *mm,
+                         const ThemePalette *pal) {
+  int sh_w = aa_measure_str(fs, hh);
+  int sm_w = aa_measure_str(fs, mm);
+  int total_w = sh_w + fs->colon_gap + sm_w;
+  int x_hh = (screen_w - total_w) / 2;
+  int x_col = x_hh + sh_w;
+  int x_mm = x_col + fs->colon_gap;
+  int top_y = cy - (int)fs->cap_height / 2;
+
+  GColor shades[4];
+#if defined(PBL_COLOR)
+  bool light_bg = gcolor_equal(pal->bg, GColorWhite);
+  shades[0] = pal->bg;
+  shades[1] = light_bg ? GColorLightGray : GColorDarkGray;
+  shades[2] = light_bg ? GColorDarkGray  : GColorLightGray;
+  shades[3] = pal->fg;
+#else
+  shades[0] = pal->bg;
+  shades[1] = pal->bg;
+  shades[2] = pal->fg;
+  shades[3] = pal->fg;
+#endif
+
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (fb) {
+    int px = x_hh;
+    for (int i = 0; hh[i] != '\0'; i++) {
+      if (hh[i] >= '0' && hh[i] <= '9') {
+        int d = hh[i] - '0';
+        aa_blit_glyph(fb, screen_h, fs, d, px, top_y, shades);
+        px += fs->glyphs[d].advance;
+      }
+    }
+    px = x_mm;
+    for (int i = 0; mm[i] != '\0'; i++) {
+      if (mm[i] >= '0' && mm[i] <= '9') {
+        int d = mm[i] - '0';
+        aa_blit_glyph(fb, screen_h, fs, d, px, top_y, shades);
+        px += fs->glyphs[d].advance;
+      }
+    }
+    graphics_release_frame_buffer(ctx, fb);
+  }
+
+  // Crisp accent-colored square colon centered inside the gap
+  int dot_sz = fs->colon_dot;
+  int col_cx = x_col + fs->colon_gap / 2;
+  int dot_y1 = top_y + ((int)fs->cap_height * 34) / 100;
+  int dot_y2 = top_y + ((int)fs->cap_height * 66) / 100;
+  graphics_context_set_fill_color(ctx, pal->date);
+  graphics_fill_rect(ctx, GRect(col_cx - dot_sz / 2, dot_y1 - dot_sz / 2, dot_sz, dot_sz), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(col_cx - dot_sz / 2, dot_y2 - dot_sz / 2, dot_sz, dot_sz), 0, GCornerNone);
 }
 
 static void draw_slot_bitmap(GContext *ctx, GRect box, GBitmap *bmp, uint8_t mono_entries, GColor fg) {
@@ -723,140 +821,6 @@ static void draw_top_date(GContext *ctx, int w, bool is_round,
   }
 }
 
-static bool fb_pixel_is_fg(const GBitmapDataRowInfo *row, int x, GColor fg) {
-  if (x < row->min_x || x > row->max_x) return false;
-#if defined(PBL_COLOR)
-  return row->data[x] == fg.argb;
-#else
-  bool bit = ((row->data[x >> 3] >> (x & 7)) & 1) != 0;
-  return bit == gcolor_equal(fg, GColorWhite);
-#endif
-}
-
-static void fb_set_pixel(const GBitmapDataRowInfo *row, int x, GColor col) {
-  if (x < row->min_x || x > row->max_x) return;
-#if defined(PBL_COLOR)
-  row->data[x] = col.argb;
-#else
-  uint8_t mask = (uint8_t)(1 << (x & 7));
-  if (gcolor_equal(col, GColorWhite)) row->data[x >> 3] |= mask;
-  else row->data[x >> 3] &= (uint8_t)~mask;
-#endif
-}
-
-// Draws Page 3 using the EXACT same Antonio-Regular font as Pages 1 & 2,
-// vertically stretched cleanly via framebuffer capture to fill the full height
-// between the top date and bottom page indicator. Must be called BEFORE
-// drawing the top date or decorative round ring so the scan only sees hh/mm.
-static void draw_full_screen_time(GContext *ctx, int w, int h, bool is_round,
-                                  GFont font, const char *hh, const char *mm,
-                                  const FullClockGeometry *fg,
-                                  const ThemePalette *pal) {
-  GSize sh = graphics_text_layout_get_content_size(
-    hh, font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
-  GSize sc = graphics_text_layout_get_content_size(
-    ":", font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
-  GSize sm = graphics_text_layout_get_content_size(
-    mm, font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
-
-  int col_gap = (sc.w * 2) / 3;
-  if (col_gap < 6) col_gap = 6;
-  int total_w = sh.w + col_gap + sm.w;
-  int x_hh = (w - total_w) / 2;
-  int x_col = x_hh + sh.w;
-  int x_mm = x_col + col_gap;
-  int src_y = fg->band_top;
-
-  // Step A: render ONLY hh and mm in pal->fg
-  graphics_context_set_text_color(ctx, pal->fg);
-  graphics_draw_text(ctx, hh, font, GRect(x_hh, src_y, sh.w + 8, sh.h + 24),
-                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-  graphics_draw_text(ctx, mm, font, GRect(x_mm, src_y, sm.w + 8, sm.h + 24),
-                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-
-  int dst_top = src_y;
-  int dst_h = sh.h;
-
-  // Step B: vertically stretch tight ink bounding box via framebuffer capture
-  GBitmap *fb = graphics_capture_frame_buffer(ctx);
-  if (fb) {
-    int ink_top = h;
-    int ink_bot = -1;
-    int ink_left = w;
-    int ink_right = -1;
-
-    for (int y = 0; y < h; y++) {
-      GBitmapDataRowInfo row = gbitmap_get_data_row_info(fb, (uint16_t)y);
-      int x0 = (row.min_x > 0) ? row.min_x : 0;
-      int x1 = (row.max_x < w - 1) ? row.max_x : (w - 1);
-      for (int x = x0; x <= x1; x++) {
-        if (fb_pixel_is_fg(&row, x, pal->fg)) {
-          if (y < ink_top) ink_top = y;
-          if (y > ink_bot) ink_bot = y;
-          if (x < ink_left) ink_left = x;
-          if (x > ink_right) ink_right = x;
-        }
-      }
-    }
-
-    if (ink_top <= ink_bot && ink_left <= ink_right) {
-      int ink_h = ink_bot - ink_top + 1;
-      int ink_w = ink_right - ink_left + 1;
-      int scaled_h = (ink_h * fg->scale_pct) / 100;
-      if (scaled_h > fg->max_time_h) scaled_h = fg->max_time_h;
-      if (scaled_h < ink_h) scaled_h = ink_h;
-
-      int scaled_top = fg->band_top + ((fg->band_bot - fg->band_top) - scaled_h) / 2;
-      if (scaled_top < 0) scaled_top = 0;
-      if (scaled_top + scaled_h > h) scaled_top = h - scaled_h;
-
-      int row_bytes = (ink_w + 7) / 8;
-      uint8_t *snap = calloc((size_t)ink_h, (size_t)row_bytes);
-      if (snap) {
-        for (int sy = 0; sy < ink_h; sy++) {
-          GBitmapDataRowInfo srow = gbitmap_get_data_row_info(fb, (uint16_t)(ink_top + sy));
-          for (int sx = 0; sx < ink_w; sx++) {
-            int px = ink_left + sx;
-            if (fb_pixel_is_fg(&srow, px, pal->fg)) {
-              snap[sy * row_bytes + (sx >> 3)] |= (uint8_t)(1 << (sx & 7));
-              fb_set_pixel(&srow, px, pal->bg);
-            }
-          }
-        }
-
-        for (int dy = 0; dy < scaled_h; dy++) {
-          int sy = (dy * ink_h) / scaled_h;
-          const uint8_t *src_bits = &snap[sy * row_bytes];
-          GBitmapDataRowInfo drow = gbitmap_get_data_row_info(fb, (uint16_t)(scaled_top + dy));
-          for (int dx = 0; dx < ink_w; dx++) {
-            if ((src_bits[dx >> 3] >> (dx & 7)) & 1) {
-              fb_set_pixel(&drow, ink_left + dx, pal->fg);
-            }
-          }
-        }
-
-        free(snap);
-        dst_top = scaled_top;
-        dst_h = scaled_h;
-      } else {
-        dst_top = ink_top;
-        dst_h = ink_h;
-      }
-    }
-
-    graphics_release_frame_buffer(ctx, fb);
-  }
-
-  // Step C: crisp unstretched accent-colored square colon centered inside the gap
-  int dot_sz = (w >= 200) ? 11 : 7;
-  int col_cx = x_col + col_gap / 2;
-  int dot_y1 = dst_top + (dst_h * 34) / 100;
-  int dot_y2 = dst_top + (dst_h * 66) / 100;
-  graphics_context_set_fill_color(ctx, pal->date);
-  graphics_fill_rect(ctx, GRect(col_cx - dot_sz / 2, dot_y1 - dot_sz / 2, dot_sz, dot_sz), 0, GCornerNone);
-  graphics_fill_rect(ctx, GRect(col_cx - dot_sz / 2, dot_y2 - dot_sz / 2, dot_sz, dot_sz), 0, GCornerNone);
-}
-
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
   GRect full = layer_get_bounds(layer);
   GRect unob = layer_get_unobstructed_bounds(layer);
@@ -870,6 +834,12 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   FaceGeometry geo = compute_face_geometry(
     full.size.w, full.size.h, unob.size.h, is_round, (FaceLayout)s_layout);
 
+  // Decorative subtle ring on round displays
+#if defined(PBL_ROUND) && defined(PBL_COLOR)
+  graphics_context_set_fill_color(ctx, pal.track);
+  graphics_fill_radial(ctx, grect_inset(full, GEdgeInsets(3)), GOvalScaleModeFitCircle, 1, 0, TRIG_MAX_ANGLE);
+#endif
+
   char hh[4], mm[4];
   int hr = s_now.tm_hour;
   if (!clock_is_24h_style()) {
@@ -879,34 +849,23 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   snprintf(hh, sizeof(hh), clock_is_24h_style() ? "%02d" : "%d", hr);
   snprintf(mm, sizeof(mm), "%02d", s_now.tm_min);
 
-  // Page 3: Full-screen tall Antonio clock (keeps top date & bottom page indicator)
+  // 1. Top Date (shared across all 3 pages)
+  draw_top_date(ctx, full.size.w, is_round, &geo, &pal);
+
+  // Page 3: Full-screen natively anti-aliased tall Antonio clock
   if (!geo.quick_view && s_page == PAGE_FULL_CLOCK) {
     FullClockGeometry fg = compute_full_clock_geometry(full.size.w, full.size.h, is_round);
-    // Draw digits FIRST so the framebuffer stretch scan only sees hh/mm
-    draw_full_screen_time(ctx, full.size.w, full.size.h, is_round, s_time_font, hh, mm, &fg, &pal);
-#if defined(PBL_ROUND) && defined(PBL_COLOR)
-    graphics_context_set_fill_color(ctx, pal.track);
-    graphics_fill_radial(ctx, grect_inset(full, GEdgeInsets(3)), GOvalScaleModeFitCircle, 1, 0, TRIG_MAX_ANGLE);
-#endif
-    draw_top_date(ctx, full.size.w, is_round, &geo, &pal);
+    int full_cy = (fg.band_top + fg.band_bot) / 2;
+    draw_aa_time(ctx, full.size.w, full.size.h, full_cy, &ANTONIO_AA_FULL, hh, mm, &pal);
     if (paging_enabled()) {
       draw_page_indicator(ctx, full.size.w / 2, fg.indicator_y, s_page, &pal);
     }
     return;
   }
 
-  // Decorative subtle ring on round displays
-#if defined(PBL_ROUND) && defined(PBL_COLOR)
-  graphics_context_set_fill_color(ctx, pal.track);
-  graphics_fill_radial(ctx, grect_inset(full, GEdgeInsets(3)), GOvalScaleModeFitCircle, 1, 0, TRIG_MAX_ANGLE);
-#endif
-
-  // 1. Top Date
-  draw_top_date(ctx, full.size.w, is_round, &geo, &pal);
-
-  // 2. Middle Extra-Tall Antonio Time
+  // 2. Middle Anti-Aliased Extra-Tall Antonio Time
   int time_cy = geo.time_y + geo.time_h / 2;
-  draw_tall_time(ctx, full.size.w, time_cy, s_time_font, hh, mm, pal.fg, pal.date);
+  draw_aa_time(ctx, full.size.w, full.size.h, time_cy, &ANTONIO_AA_NORMAL, hh, mm, &pal);
 
   if (geo.quick_view) return;
 
@@ -1181,22 +1140,9 @@ static void inbox_received(DictionaryIterator *it, void *ctx) {
   }
 }
 
-static uint32_t time_font_resource_id(void) {
-#if defined(PBL_PLATFORM_EMERY)
-  return RESOURCE_ID_FONT_TIME_104;
-#elif defined(PBL_PLATFORM_GABBRO)
-  return RESOURCE_ID_FONT_TIME_108;
-#elif defined(PBL_PLATFORM_CHALK)
-  return RESOURCE_ID_FONT_TIME_68;
-#else
-  return RESOURCE_ID_FONT_TIME_64;
-#endif
-}
-
 static void window_load(Window *w) {
   Layer *root = window_get_root_layer(w);
   GRect b = layer_get_bounds(root);
-  s_time_font = fonts_load_custom_font(resource_get_handle(time_font_resource_id()));
   s_canvas = layer_create(b);
   layer_set_update_proc(s_canvas, canvas_update_proc);
   layer_add_child(root, s_canvas);
@@ -1210,8 +1156,6 @@ static void window_unload(Window *w) {
   unobstructed_area_service_unsubscribe();
   layer_destroy(s_canvas);
   s_canvas = NULL;
-  fonts_unload_custom_font(s_time_font);
-  s_time_font = NULL;
   for (int i = 0; i < SLOT_COUNT; i++) clear_slot_bitmap(i);
 }
 
