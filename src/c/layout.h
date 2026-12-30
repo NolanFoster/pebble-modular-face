@@ -79,8 +79,12 @@ typedef struct {
 } FaceGeometry;
 
 typedef struct {
-  int16_t hour_cy;
-  int16_t min_cy;
+  int16_t digit_w;
+  int16_t digit_h;
+  int16_t gap_x;
+  int16_t gap_y;
+  int16_t stroke;
+  int16_t top_y;
   int16_t indicator_y;
 } FullClockGeometry;
 
@@ -88,7 +92,7 @@ uint8_t clamp_enum(int val, uint8_t max_val, uint8_t fallback);
 uint8_t next_flick_page(uint8_t current_page, FlickMode mode);
 
 FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayout layout);
-FullClockGeometry compute_full_clock_geometry(int w, int h, bool is_round, int line_h);
+FullClockGeometry compute_full_clock_geometry(int w, int h, bool is_round);
 int compute_slot_icon_size(int w, int h, bool is_round, FaceLayout layout);
 
 void fmt_date_string(int wday, int mon, int mday, int date_fmt, bool compact, char *out, size_t n);
