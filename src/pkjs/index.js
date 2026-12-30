@@ -2,8 +2,9 @@
 // Discovers installed Pebble plugins via Pebble.enumeratePlugins() using the
 // official PebbleOS 2.0 array schema, supports automatic binding via
 // preferences/complications and explicit per-slot plugin property subscriptions
-// across 2 pages (6 slots via wrist-flick), handles 4-bpp palettized icon/image
-// bitmaps, and falls back gracefully to built-in watch sources.
+// across 2 complication pages (6 slots) + full-screen clock via wrist-flick,
+// handles 4-bpp palettized icon/image bitmaps, and falls back gracefully to
+// built-in watch sources.
 
 var SLOT_COUNT = 6;
 var SLOTS_PER_PAGE = 3;
@@ -598,8 +599,8 @@ function buildConfigHtml(cfg, plugins) {
     '<p class="sub">Extra-tall Antonio + Manifest v2 Plugin Complications</p>' +
     '<label>Wrist Flick</label>' +
     '<select id="flickmode">' +
-      '<option value="0"' + (cfg.flickMode === 0 ? ' selected' : '') + '>Page 2 · Auto-return 10s (Default)</option>' +
-      '<option value="1"' + (cfg.flickMode === 1 ? ' selected' : '') + '>Page 2 · Toggle / Stay</option>' +
+      '<option value="0"' + (cfg.flickMode === 0 ? ' selected' : '') + '>Page 2 + Full-Screen Clock · Auto-return 10s (Default)</option>' +
+      '<option value="1"' + (cfg.flickMode === 1 ? ' selected' : '') + '>Page 2 + Full-Screen Clock · Toggle / Stay</option>' +
       '<option value="2"' + (cfg.flickMode === 2 ? ' selected' : '') + '>Off (Single Page)</option>' +
     '</select>' +
     '<div class="sec">Page 1 (Default)</div>' +

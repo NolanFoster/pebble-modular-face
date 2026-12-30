@@ -154,8 +154,8 @@ describe('Modular Bento PKJS', function () {
 
     var html = m.buildConfigHtml(m.getConfig(), plugins);
     expect(html).toContain('Wrist Flick');
-    expect(html).toContain('Page 2 · Auto-return 10s (Default)');
-    expect(html).toContain('Page 2 · Toggle / Stay');
+    expect(html).toContain('Page 2 + Full-Screen Clock · Auto-return 10s (Default)');
+    expect(html).toContain('Page 2 + Full-Screen Clock · Toggle / Stay');
     expect(html).toContain('Page 1 (Default)');
     expect(html).toContain('Page 2 (Wrist Flick)');
     expect(html).toContain('Weather · Temperature [num, text]');

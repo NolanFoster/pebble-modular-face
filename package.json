@@ -96,6 +96,34 @@
           "file": "fonts/Antonio-Regular.ttf",
           "characterRegex": "[0-9:]",
           "targetPlatforms": ["chalk"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_TIME_FULL_112",
+          "file": "fonts/Antonio-Regular.ttf",
+          "characterRegex": "[0-9]",
+          "targetPlatforms": ["emery"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_TIME_FULL_116",
+          "file": "fonts/Antonio-Regular.ttf",
+          "characterRegex": "[0-9]",
+          "targetPlatforms": ["gabbro"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_TIME_FULL_80",
+          "file": "fonts/Antonio-Regular.ttf",
+          "characterRegex": "[0-9]",
+          "targetPlatforms": ["basalt", "diorite", "flint"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_TIME_FULL_76",
+          "file": "fonts/Antonio-Regular.ttf",
+          "characterRegex": "[0-9]",
+          "targetPlatforms": ["chalk"]
         }
       ]
     }

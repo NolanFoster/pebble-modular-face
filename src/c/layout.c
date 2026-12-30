@@ -14,6 +14,11 @@ uint8_t clamp_enum(int val, uint8_t max_val, uint8_t fallback) {
   return fallback;
 }
 
+uint8_t next_flick_page(uint8_t current_page, FlickMode mode) {
+  if (mode == FLICK_OFF || current_page >= PAGE_COUNT) return PAGE_SLOTS_1;
+  return (uint8_t)((current_page + 1) % PAGE_COUNT);
+}
+
 FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayout layout) {
   FaceGeometry g;
   memset(&g, 0, sizeof(g));
@@ -97,6 +102,27 @@ FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayo
   g.time_h = (int16_t)(top_of_slots - time_top);
   if (g.time_h < 20) g.time_h = 20;
   return g;
+}
+
+FullClockGeometry compute_full_clock_geometry(int w, int h, bool is_round, int line_h) {
+  (void)w;
+  FullClockGeometry fg;
+  memset(&fg, 0, sizeof(fg));
+  if (line_h <= 0) line_h = 64;
+
+  int indicator_y = is_round ? (h - 12) : (h - 7);
+  int usable_top = is_round ? 10 : 6;
+  int usable_bot = indicator_y - 4;
+  int block_cy = (usable_top + usable_bot) / 2;
+
+  int vis_h = (line_h * 88) / 100;
+  int gap = (vis_h >= 90) ? 8 : 6;
+  int half_step = (vis_h + gap) / 2;
+
+  fg.hour_cy = (int16_t)(block_cy - half_step);
+  fg.min_cy = (int16_t)(block_cy + half_step);
+  fg.indicator_y = (int16_t)indicator_y;
+  return fg;
 }
 
 void fmt_date_string(int wday, int mon, int mday, int date_fmt, bool compact, char *out, size_t n) {
