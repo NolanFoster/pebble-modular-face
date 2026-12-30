@@ -105,13 +105,11 @@ typedef struct {
 } FaceGeometry;
 
 typedef struct {
-  int16_t digit_w;
-  int16_t digit_h;
-  int16_t gap_x;
-  int16_t gap_y;
-  int16_t stroke;
-  int16_t top_y;
-  int16_t indicator_y;
+  int16_t band_top;    // top of time region (below top date)
+  int16_t band_bot;    // bottom of time region (above bottom page indicator)
+  int16_t max_time_h;  // max stretched ink height (respects round bezel chord)
+  int16_t scale_pct;   // vertical stretch factor in percent
+  int16_t indicator_y; // y coordinate of 3-dot page indicator at bottom
 } FullClockGeometry;
 
 uint8_t clamp_enum(int val, uint8_t max_val, uint8_t fallback);

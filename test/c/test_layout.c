@@ -100,42 +100,41 @@ void test_gesture_gentle_tilt(void) {
 void test_compute_full_clock_geometry(void) {
   // Basalt/Diorite/Flint (144x168 rect)
   FullClockGeometry ba = compute_full_clock_geometry(144, 168, false);
-  TEST_ASSERT_TRUE(ba.digit_w >= 55);
-  TEST_ASSERT_TRUE(ba.digit_h >= 68);
-  TEST_ASSERT_TRUE(ba.stroke >= 12);
-  TEST_ASSERT_TRUE(ba.digit_w * 2 + ba.gap_x < 144);
-  TEST_ASSERT_TRUE(ba.top_y > 0);
-  TEST_ASSERT_TRUE(ba.top_y + ba.digit_h * 2 + ba.gap_y < ba.indicator_y);
+  FaceGeometry ba_face = compute_face_geometry(144, 168, 168, false, LAYOUT_BENTO);
+  TEST_ASSERT_TRUE(ba.band_top >= ba_face.date_rect.y + ba_face.date_rect.h);
+  TEST_ASSERT_TRUE(ba.band_bot < ba.indicator_y);
   TEST_ASSERT_TRUE(ba.indicator_y < 168);
+  TEST_ASSERT_TRUE(ba.max_time_h <= ba.band_bot - ba.band_top);
+  TEST_ASSERT_TRUE(ba.scale_pct > 130);
 
   // Chalk (180x180 round)
   FullClockGeometry ch = compute_full_clock_geometry(180, 180, true);
-  TEST_ASSERT_TRUE(ch.digit_w >= 45);
-  TEST_ASSERT_TRUE(ch.digit_h >= 60);
-  TEST_ASSERT_TRUE(ch.digit_w * 2 + ch.gap_x < 120);
-  TEST_ASSERT_TRUE(ch.top_y >= 15);
-  TEST_ASSERT_TRUE(ch.top_y + ch.digit_h * 2 + ch.gap_y < ch.indicator_y);
+  FaceGeometry ch_face = compute_face_geometry(180, 180, 180, true, LAYOUT_BENTO);
+  TEST_ASSERT_TRUE(ch.band_top >= ch_face.date_rect.y + ch_face.date_rect.h);
+  TEST_ASSERT_TRUE(ch.band_bot < ch.indicator_y);
   TEST_ASSERT_TRUE(ch.indicator_y < 180);
+  TEST_ASSERT_TRUE(ch.max_time_h <= ch.band_bot - ch.band_top);
+  TEST_ASSERT_TRUE(ch.scale_pct > 130);
 
   // Emery (200x228 rect)
   FullClockGeometry em = compute_full_clock_geometry(200, 228, false);
-  TEST_ASSERT_TRUE(em.digit_w >= 80);
-  TEST_ASSERT_TRUE(em.digit_h >= 96);
-  TEST_ASSERT_TRUE(em.stroke >= 18);
-  TEST_ASSERT_TRUE(em.digit_w * 2 + em.gap_x < 200);
-  TEST_ASSERT_TRUE(em.top_y > 0);
-  TEST_ASSERT_TRUE(em.top_y + em.digit_h * 2 + em.gap_y < em.indicator_y);
+  FaceGeometry em_face = compute_face_geometry(200, 228, 228, false, LAYOUT_BENTO);
+  TEST_ASSERT_TRUE(em.band_top >= em_face.date_rect.y + em_face.date_rect.h);
+  TEST_ASSERT_TRUE(em.band_bot < em.indicator_y);
   TEST_ASSERT_TRUE(em.indicator_y < 228);
+  TEST_ASSERT_TRUE(em.max_time_h >= 150);
+  TEST_ASSERT_TRUE(em.max_time_h <= em.band_bot - em.band_top);
+  TEST_ASSERT_TRUE(em.scale_pct > 130);
 
   // Gabbro (260x260 round)
   FullClockGeometry gb = compute_full_clock_geometry(260, 260, true);
-  TEST_ASSERT_TRUE(gb.digit_w >= 65);
-  TEST_ASSERT_TRUE(gb.digit_h >= 85);
-  TEST_ASSERT_TRUE(gb.stroke >= 16);
-  TEST_ASSERT_TRUE(gb.digit_w * 2 + gb.gap_x < 165);
-  TEST_ASSERT_TRUE(gb.top_y >= 25);
-  TEST_ASSERT_TRUE(gb.top_y + gb.digit_h * 2 + gb.gap_y < gb.indicator_y);
+  FaceGeometry gb_face = compute_face_geometry(260, 260, 260, true, LAYOUT_BENTO);
+  TEST_ASSERT_TRUE(gb.band_top >= gb_face.date_rect.y + gb_face.date_rect.h);
+  TEST_ASSERT_TRUE(gb.band_bot < gb.indicator_y);
   TEST_ASSERT_TRUE(gb.indicator_y < 260);
+  TEST_ASSERT_TRUE(gb.max_time_h <= gb.band_bot - gb.band_top);
+  TEST_ASSERT_TRUE(gb.max_time_h <= (260 * 56) / 100);
+  TEST_ASSERT_TRUE(gb.scale_pct > 130);
 }
 
 void test_compute_face_geometry_emery_and_round(void) {

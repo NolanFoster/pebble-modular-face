@@ -193,35 +193,27 @@ FullClockGeometry compute_full_clock_geometry(int w, int h, bool is_round) {
   FullClockGeometry fg;
   memset(&fg, 0, sizeof(fg));
 
-  int indicator_y = is_round ? (h - 12) : (h - 7);
-  int usable_top = is_round ? 10 : 6;
-  int usable_bot = indicator_y - 4;
-  int box_w = is_round ? ((w * 57) / 100) : (w - (w >= 180 ? 20 : 16));
-  int box_h = is_round ? ((h * 73) / 100) : (usable_bot - 8);
-  if (box_w < 40) box_w = 40;
-  if (box_h < 40) box_h = 40;
+  bool compact = (w <= 160);
+  int date_y = is_round ? (w >= 240 ? 22 : 16) : (compact ? 5 : 8);
+  int date_h = is_round ? (w >= 240 ? 22 : 16) : (compact ? 16 : 20);
+  int indicator_y = is_round ? (h - 15) : (h - 9);
 
-  int gap_x = box_w / 12;
-  if (gap_x < 8) gap_x = 8;
-  int gap_y = box_h / 18;
-  if (gap_y < 6) gap_y = 6;
+  int band_top = date_y + date_h + (is_round ? 8 : 6);
+  int band_bot = indicator_y - (is_round ? 10 : 8);
+  int band_h = band_bot - band_top;
+  if (band_h < 20) band_h = 20;
 
-  int dw = (box_w - gap_x) / 2;
-  int dh = (box_h - gap_y) / 2;
-  int min_dim = (dw < dh) ? dw : dh;
-  int stroke = min_dim / 4;
-  if (stroke < 10) stroke = 10;
+  int max_time_h = band_h - 8;
+  if (is_round) {
+    int chord_cap = (h * 56) / 100;
+    if (chord_cap < max_time_h) max_time_h = chord_cap;
+  }
+  if (max_time_h < 20) max_time_h = 20;
 
-  int total_h = dh * 2 + gap_y;
-  int top_y = usable_top + ((usable_bot - usable_top) - total_h) / 2;
-  if (top_y < 2) top_y = 2;
-
-  fg.digit_w = (int16_t)dw;
-  fg.digit_h = (int16_t)dh;
-  fg.gap_x = (int16_t)gap_x;
-  fg.gap_y = (int16_t)gap_y;
-  fg.stroke = (int16_t)stroke;
-  fg.top_y = (int16_t)top_y;
+  fg.band_top = (int16_t)band_top;
+  fg.band_bot = (int16_t)band_bot;
+  fg.max_time_h = (int16_t)max_time_h;
+  fg.scale_pct = is_round ? 145 : 172;
   fg.indicator_y = (int16_t)indicator_y;
   return fg;
 }

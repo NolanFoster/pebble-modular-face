@@ -9,7 +9,7 @@ An Apple-Watch-inspired modular watchface for Pebble built with **extra-tall Ant
   - **Bento Pill Tiles** *(default)* — rounded tiles with micro-label, bold value, and bottom progress bar.
   - **Circular Gauges** — progress-ring dials.
   - **Swiss Hairline** — minimalist borderless columns.
-- **Wrist Flick Paging:** Flick your wrist to cycle through **Page 1** (3 complications), **Page 2** (3 more complications), and a **Full-Screen Stacked Clock** for maximum legibility.
+- **Wrist Flick Paging:** Switch pages to cycle through **Page 1** (3 complications), **Page 2** (3 more complications), and a **Full-Screen Tall Clock** (top date + vertically stretched Antonio time) for maximum legibility.
 - **Themes:** Obsidian Blue *(default)*, Ultra Orange, Tesla Crimson, and Daylight Paper.
 - **Plugins & Fallbacks:** Auto-discovers installed Pebble Manifest v2 plugins (including *Tesla Complications*) via `Pebble.enumeratePlugins()` and `Pebble.subscribeToSource()`. Gracefully falls back to built-in Watch Battery, Steps, Heart Rate, Week #, and Bluetooth when offline or unconfigured.
 - **Timeline Quick View:** Smoothly shifts date and time into `UnobstructedArea`.

@@ -531,128 +531,160 @@ static void draw_page_indicator(GContext *ctx, int cx, int y, uint8_t page, cons
   }
 }
 
-static void fill_rrect(GContext *ctx, int x, int y, int w, int h, int r,
-                       GCornerMask mask, GColor col) {
-  if (w <= 0 || h <= 0) return;
-  if (r < 0) r = 0;
-  if (r > w / 2) r = w / 2;
-  if (r > h / 2) r = h / 2;
-  graphics_context_set_fill_color(ctx, col);
-  graphics_fill_rect(ctx, GRect(x, y, w, h), (uint16_t)r, mask);
-}
-
-static void draw_big_digit(GContext *ctx, int x, int y, int w, int h, int t,
-                           char ch, GColor fg, GColor bg) {
-  int r_out = (t * 85) / 100;
-  if (r_out < 4) r_out = 4;
-  int r_in = r_out - t / 2;
-  if (r_in < 2) r_in = 2;
-  int r_cap = t / 3;
-  if (r_cap < 2) r_cap = 2;
-
-  int mid_y = y + (h - t) / 2;
-  int top_h = mid_y + t - y;
-  int bot_y = mid_y;
-  int bot_h = y + h - bot_y;
-
-  switch (ch) {
-    case '0':
-      fill_rrect(ctx, x, y, w, h, r_out, GCornersAll, fg);
-      fill_rrect(ctx, x + t, y + t, w - 2 * t, h - 2 * t, r_in, GCornersAll, bg);
-      break;
-    case '1': {
-      int sx = x + (w - t) / 2 + t / 4;
-      int flag_w = t + t / 2;
-      fill_rrect(ctx, sx, y, t, h, r_cap, GCornersAll, fg);
-      fill_rrect(ctx, sx - flag_w + r_cap, y, flag_w, t, r_cap, GCornersLeft, fg);
-      break;
-    }
-    case '2':
-      fill_rrect(ctx, x, y, w, top_h, r_out, GCornersRight, fg);
-      fill_rrect(ctx, x, y, w, t, r_cap, GCornerTopLeft, fg);
-      fill_rrect(ctx, x, y + t, w - t, top_h - 2 * t, r_in, GCornersRight, bg);
-      fill_rrect(ctx, x, bot_y, w, bot_h, r_out, GCornersLeft, fg);
-      fill_rrect(ctx, x, y + h - t, w, t, r_cap, GCornerBottomRight, fg);
-      fill_rrect(ctx, x + t, bot_y + t, w - t, bot_h - 2 * t, r_in, GCornersLeft, bg);
-      break;
-    case '3':
-      fill_rrect(ctx, x, y, w, top_h, r_out, GCornersRight, fg);
-      fill_rrect(ctx, x, y + t, w - t, top_h - 2 * t, r_in, GCornersRight, bg);
-      fill_rrect(ctx, x, bot_y, w, bot_h, r_out, GCornersRight, fg);
-      fill_rrect(ctx, x, bot_y + t, w - t, bot_h - 2 * t, r_in, GCornersRight, bg);
-      fill_rrect(ctx, x, y, t, t, r_cap, GCornersLeft, fg);
-      fill_rrect(ctx, x + t / 2, mid_y, t, t, r_cap, GCornersLeft, fg);
-      fill_rrect(ctx, x, y + h - t, t, t, r_cap, GCornersLeft, fg);
-      break;
-    case '4':
-      fill_rrect(ctx, x, y, t, top_h, r_cap, (GCornerMask)(GCornersTop | GCornerBottomLeft), fg);
-      fill_rrect(ctx, x, mid_y, w, t, r_cap, GCornerBottomLeft, fg);
-      fill_rrect(ctx, x + w - t, y, t, h, r_cap, GCornersAll, fg);
-      break;
-    case '5':
-      fill_rrect(ctx, x, y, w, t, r_cap, (GCornerMask)(GCornersTop | GCornerBottomRight), fg);
-      fill_rrect(ctx, x, y, t, top_h, r_cap, GCornersLeft, fg);
-      fill_rrect(ctx, x, bot_y, w, bot_h, r_out, (GCornerMask)(GCornersRight | GCornerBottomLeft), fg);
-      fill_rrect(ctx, x, bot_y + t, w - t, bot_h - 2 * t, r_in, GCornersRight, bg);
-      fill_rrect(ctx, x, y + h - t, t, t, r_cap, GCornersLeft, fg);
-      break;
-    case '6':
-      fill_rrect(ctx, x, y, w, h, r_out, GCornersAll, fg);
-      fill_rrect(ctx, x + t, y + t, w - 2 * t, top_h - 2 * t, r_in, GCornersLeft, bg);
-      fill_rrect(ctx, x + w - t, y + t, t, mid_y - (y + t), 0, GCornerNone, bg);
-      fill_rrect(ctx, x, bot_y, w, bot_h, r_out, (GCornerMask)(GCornersRight | GCornerBottomLeft), fg);
-      fill_rrect(ctx, x + t, bot_y + t, w - 2 * t, bot_h - 2 * t, r_in, GCornersAll, bg);
-      break;
-    case '7':
-      fill_rrect(ctx, x, y, w, t, r_cap, (GCornerMask)(GCornersLeft | GCornerTopRight), fg);
-      fill_rrect(ctx, x + w - t, y, t, h, r_cap, (GCornerMask)(GCornerTopRight | GCornersBottom), fg);
-      break;
-    case '8':
-      fill_rrect(ctx, x, y, w, top_h, r_out, GCornersAll, fg);
-      fill_rrect(ctx, x + t, y + t, w - 2 * t, top_h - 2 * t, r_in, GCornersAll, bg);
-      fill_rrect(ctx, x, bot_y, w, bot_h, r_out, GCornersAll, fg);
-      fill_rrect(ctx, x + t, bot_y + t, w - 2 * t, bot_h - 2 * t, r_in, GCornersAll, bg);
-      break;
-    case '9':
-      fill_rrect(ctx, x, y, w, h, r_out, GCornersAll, fg);
-      fill_rrect(ctx, x + t, bot_y + t, w - 2 * t, bot_h - 2 * t, r_in, GCornersRight, bg);
-      fill_rrect(ctx, x, bot_y + t, t, (y + h - t) - (bot_y + t), 0, GCornerNone, bg);
-      fill_rrect(ctx, x, y, w, top_h, r_out, (GCornerMask)(GCornersTop | GCornerBottomLeft), fg);
-      fill_rrect(ctx, x + t, y + t, w - 2 * t, top_h - 2 * t, r_in, GCornersAll, bg);
-      break;
-    default:
-      break;
-  }
-}
-
-static void draw_big_digit_row(GContext *ctx, int screen_w, int y,
-                               const FullClockGeometry *fg, const char *str,
-                               GColor col, GColor bg) {
-  int n = 0;
-  while (str[n] != '\0') n++;
-  if (n <= 0) return;
-  int row_w = n * fg->digit_w + (n - 1) * fg->gap_x;
-  int x0 = (screen_w - row_w) / 2;
-  for (int i = 0; i < n; i++) {
-    draw_big_digit(ctx, x0 + i * (fg->digit_w + fg->gap_x), y,
-                   fg->digit_w, fg->digit_h, fg->stroke, str[i], col, bg);
-  }
-}
-
 static bool paging_enabled(void) {
   return s_page_trigger != TRIGGER_OFF;
 }
 
-static void draw_full_screen_time(GContext *ctx, int w, int h, bool is_round,
-                                  const char *hh, const char *mm,
-                                  const ThemePalette *pal) {
-  FullClockGeometry fg = compute_full_clock_geometry(w, h, is_round);
-  draw_big_digit_row(ctx, w, fg.top_y, &fg, hh, pal->fg, pal->bg);
-  draw_big_digit_row(ctx, w, fg.top_y + fg.digit_h + fg.gap_y, &fg, mm, pal->date, pal->bg);
+static void draw_top_date(GContext *ctx, int w, bool is_round,
+                          const FaceGeometry *geo, const ThemePalette *pal) {
+  char date_buf[24];
+  fmt_date_string(s_now.tm_wday, s_now.tm_mon, s_now.tm_mday,
+                  s_date_fmt, geo->quick_view, date_buf, sizeof(date_buf));
+  GFont f_date = fonts_get_system_font(
+    (is_round && w >= 240) ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
+  graphics_context_set_text_color(ctx, pal->date);
+  graphics_draw_text(ctx, date_buf, f_date,
+                     GRect(geo->date_rect.x, geo->date_rect.y, geo->date_rect.w, geo->date_rect.h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
-  if (paging_enabled()) {
-    draw_page_indicator(ctx, w / 2, fg.indicator_y, s_page, pal);
+  if (!s_bt_connected && !is_round) {
+    graphics_context_set_stroke_color(ctx, pal->date);
+    graphics_draw_circle(ctx, GPoint(w - 10, geo->date_rect.y + 8), 3);
   }
+}
+
+static bool fb_pixel_is_fg(const GBitmapDataRowInfo *row, int x, GColor fg) {
+  if (x < row->min_x || x > row->max_x) return false;
+#if defined(PBL_COLOR)
+  return row->data[x] == fg.argb;
+#else
+  bool bit = ((row->data[x >> 3] >> (x & 7)) & 1) != 0;
+  return bit == gcolor_equal(fg, GColorWhite);
+#endif
+}
+
+static void fb_set_pixel(const GBitmapDataRowInfo *row, int x, GColor col) {
+  if (x < row->min_x || x > row->max_x) return;
+#if defined(PBL_COLOR)
+  row->data[x] = col.argb;
+#else
+  uint8_t mask = (uint8_t)(1 << (x & 7));
+  if (gcolor_equal(col, GColorWhite)) row->data[x >> 3] |= mask;
+  else row->data[x >> 3] &= (uint8_t)~mask;
+#endif
+}
+
+// Draws Page 3 using the EXACT same Antonio-Regular font as Pages 1 & 2,
+// vertically stretched cleanly via framebuffer capture to fill the full height
+// between the top date and bottom page indicator. Must be called BEFORE
+// drawing the top date or decorative round ring so the scan only sees hh/mm.
+static void draw_full_screen_time(GContext *ctx, int w, int h, bool is_round,
+                                  GFont font, const char *hh, const char *mm,
+                                  const FullClockGeometry *fg,
+                                  const ThemePalette *pal) {
+  GSize sh = graphics_text_layout_get_content_size(
+    hh, font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
+  GSize sc = graphics_text_layout_get_content_size(
+    ":", font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
+  GSize sm = graphics_text_layout_get_content_size(
+    mm, font, GRect(0, 0, w, 160), GTextOverflowModeFill, GTextAlignmentLeft);
+
+  int col_gap = (sc.w * 2) / 3;
+  if (col_gap < 6) col_gap = 6;
+  int total_w = sh.w + col_gap + sm.w;
+  int x_hh = (w - total_w) / 2;
+  int x_col = x_hh + sh.w;
+  int x_mm = x_col + col_gap;
+  int src_y = fg->band_top;
+
+  // Step A: render ONLY hh and mm in pal->fg
+  graphics_context_set_text_color(ctx, pal->fg);
+  graphics_draw_text(ctx, hh, font, GRect(x_hh, src_y, sh.w + 8, sh.h + 24),
+                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, mm, font, GRect(x_mm, src_y, sm.w + 8, sm.h + 24),
+                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+
+  int dst_top = src_y;
+  int dst_h = sh.h;
+
+  // Step B: vertically stretch tight ink bounding box via framebuffer capture
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (fb) {
+    int ink_top = h;
+    int ink_bot = -1;
+    int ink_left = w;
+    int ink_right = -1;
+
+    for (int y = 0; y < h; y++) {
+      GBitmapDataRowInfo row = gbitmap_get_data_row_info(fb, (uint16_t)y);
+      int x0 = (row.min_x > 0) ? row.min_x : 0;
+      int x1 = (row.max_x < w - 1) ? row.max_x : (w - 1);
+      for (int x = x0; x <= x1; x++) {
+        if (fb_pixel_is_fg(&row, x, pal->fg)) {
+          if (y < ink_top) ink_top = y;
+          if (y > ink_bot) ink_bot = y;
+          if (x < ink_left) ink_left = x;
+          if (x > ink_right) ink_right = x;
+        }
+      }
+    }
+
+    if (ink_top <= ink_bot && ink_left <= ink_right) {
+      int ink_h = ink_bot - ink_top + 1;
+      int ink_w = ink_right - ink_left + 1;
+      int scaled_h = (ink_h * fg->scale_pct) / 100;
+      if (scaled_h > fg->max_time_h) scaled_h = fg->max_time_h;
+      if (scaled_h < ink_h) scaled_h = ink_h;
+
+      int scaled_top = fg->band_top + ((fg->band_bot - fg->band_top) - scaled_h) / 2;
+      if (scaled_top < 0) scaled_top = 0;
+      if (scaled_top + scaled_h > h) scaled_top = h - scaled_h;
+
+      int row_bytes = (ink_w + 7) / 8;
+      uint8_t *snap = calloc((size_t)ink_h, (size_t)row_bytes);
+      if (snap) {
+        for (int sy = 0; sy < ink_h; sy++) {
+          GBitmapDataRowInfo srow = gbitmap_get_data_row_info(fb, (uint16_t)(ink_top + sy));
+          for (int sx = 0; sx < ink_w; sx++) {
+            int px = ink_left + sx;
+            if (fb_pixel_is_fg(&srow, px, pal->fg)) {
+              snap[sy * row_bytes + (sx >> 3)] |= (uint8_t)(1 << (sx & 7));
+              fb_set_pixel(&srow, px, pal->bg);
+            }
+          }
+        }
+
+        for (int dy = 0; dy < scaled_h; dy++) {
+          int sy = (dy * ink_h) / scaled_h;
+          const uint8_t *src_bits = &snap[sy * row_bytes];
+          GBitmapDataRowInfo drow = gbitmap_get_data_row_info(fb, (uint16_t)(scaled_top + dy));
+          for (int dx = 0; dx < ink_w; dx++) {
+            if ((src_bits[dx >> 3] >> (dx & 7)) & 1) {
+              fb_set_pixel(&drow, ink_left + dx, pal->fg);
+            }
+          }
+        }
+
+        free(snap);
+        dst_top = scaled_top;
+        dst_h = scaled_h;
+      } else {
+        dst_top = ink_top;
+        dst_h = ink_h;
+      }
+    }
+
+    graphics_release_frame_buffer(ctx, fb);
+  }
+
+  // Step C: crisp unstretched accent-colored square colon centered inside the gap
+  int dot_sz = (w >= 200) ? 11 : 7;
+  int col_cx = x_col + col_gap / 2;
+  int dot_y1 = dst_top + (dst_h * 34) / 100;
+  int dot_y2 = dst_top + (dst_h * 66) / 100;
+  graphics_context_set_fill_color(ctx, pal->date);
+  graphics_fill_rect(ctx, GRect(col_cx - dot_sz / 2, dot_y1 - dot_sz / 2, dot_sz, dot_sz), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(col_cx - dot_sz / 2, dot_y2 - dot_sz / 2, dot_sz, dot_sz), 0, GCornerNone);
 }
 
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
@@ -668,12 +700,6 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   FaceGeometry geo = compute_face_geometry(
     full.size.w, full.size.h, unob.size.h, is_round, (FaceLayout)s_layout);
 
-  // Decorative subtle ring on round displays
-#if defined(PBL_ROUND) && defined(PBL_COLOR)
-  graphics_context_set_fill_color(ctx, pal.track);
-  graphics_fill_radial(ctx, grect_inset(full, GEdgeInsets(3)), GOvalScaleModeFitCircle, 1, 0, TRIG_MAX_ANGLE);
-#endif
-
   char hh[4], mm[4];
   int hr = s_now.tm_hour;
   if (!clock_is_24h_style()) {
@@ -683,32 +709,30 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   snprintf(hh, sizeof(hh), clock_is_24h_style() ? "%02d" : "%d", hr);
   snprintf(mm, sizeof(mm), "%02d", s_now.tm_min);
 
-  // Page 3: Full-screen stacked clock for maximum legibility
+  // Page 3: Full-screen tall Antonio clock (keeps top date & bottom page indicator)
   if (!geo.quick_view && s_page == PAGE_FULL_CLOCK) {
-    if (!s_bt_connected && !is_round) {
-      graphics_context_set_stroke_color(ctx, pal.date);
-      graphics_draw_circle(ctx, GPoint(full.size.w - 10, 10), 3);
+    FullClockGeometry fg = compute_full_clock_geometry(full.size.w, full.size.h, is_round);
+    // Draw digits FIRST so the framebuffer stretch scan only sees hh/mm
+    draw_full_screen_time(ctx, full.size.w, full.size.h, is_round, s_time_font, hh, mm, &fg, &pal);
+#if defined(PBL_ROUND) && defined(PBL_COLOR)
+    graphics_context_set_fill_color(ctx, pal.track);
+    graphics_fill_radial(ctx, grect_inset(full, GEdgeInsets(3)), GOvalScaleModeFitCircle, 1, 0, TRIG_MAX_ANGLE);
+#endif
+    draw_top_date(ctx, full.size.w, is_round, &geo, &pal);
+    if (paging_enabled()) {
+      draw_page_indicator(ctx, full.size.w / 2, fg.indicator_y, s_page, &pal);
     }
-    draw_full_screen_time(ctx, full.size.w, full.size.h, is_round, hh, mm, &pal);
     return;
   }
 
-  // 1. Top Date
-  char date_buf[24];
-  fmt_date_string(s_now.tm_wday, s_now.tm_mon, s_now.tm_mday,
-                  s_date_fmt, geo.quick_view, date_buf, sizeof(date_buf));
-  GFont f_date = fonts_get_system_font(
-    (is_round && full.size.w >= 240) ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
-  graphics_context_set_text_color(ctx, pal.date);
-  graphics_draw_text(ctx, date_buf, f_date,
-                     GRect(geo.date_rect.x, geo.date_rect.y, geo.date_rect.w, geo.date_rect.h),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  // Decorative subtle ring on round displays
+#if defined(PBL_ROUND) && defined(PBL_COLOR)
+  graphics_context_set_fill_color(ctx, pal.track);
+  graphics_fill_radial(ctx, grect_inset(full, GEdgeInsets(3)), GOvalScaleModeFitCircle, 1, 0, TRIG_MAX_ANGLE);
+#endif
 
-  // Subtle BT indicator when disconnected
-  if (!s_bt_connected && !is_round) {
-    graphics_context_set_stroke_color(ctx, pal.date);
-    graphics_draw_circle(ctx, GPoint(full.size.w - 10, geo.date_rect.y + 8), 3);
-  }
+  // 1. Top Date
+  draw_top_date(ctx, full.size.w, is_round, &geo, &pal);
 
   // 2. Middle Extra-Tall Antonio Time
   int time_cy = geo.time_y + geo.time_h / 2;
