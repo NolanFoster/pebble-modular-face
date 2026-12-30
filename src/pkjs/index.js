@@ -16,6 +16,10 @@ function defaultSlot() {
 var DEFAULT_CONFIG = {
   theme: 0,       // 0=Obsidian Blue, 1=Ultra Orange, 2=Tesla Crimson, 3=Daylight Paper
   layout: 0,      // 0=Bento Pill Tiles, 1=Circular Gauges, 2=Swiss Hairline
+  tileBg: 0,      // 0=Outline Only, 1=Borderless Clean, 2=Filled Card
+  clockColor: 0,  // 0=Auto (Theme Default), 1..12=custom palette
+  colonColor: 0,
+  dateColor: 0,
   dateFmt: 0,     // 0=TUE · DEC 30, 1=DEC 30, 2=30 DEC
   flickMode: 0,   // 0=Auto-return 10s, 1=Stay on page, (legacy 2=Off)
   pageTrigger: 0, // 0=Soft Finger Tap, 1=Gentle Wrist Tilt, 2=Auto-Cycle, 3=Hardware Flick, 4=Off
@@ -25,6 +29,22 @@ var DEFAULT_CONFIG = {
     defaultSlot(), defaultSlot(), defaultSlot()
   ]
 };
+
+var COLOR_OPTIONS = [
+  { v: 0,  n: 'Auto',       h: '' },
+  { v: 1,  n: 'White',      h: '#FFFFFF' },
+  { v: 2,  n: 'Light Gray', h: '#AAAAAA' },
+  { v: 3,  n: 'Dark Gray',  h: '#555555' },
+  { v: 4,  n: 'Black',      h: '#000000' },
+  { v: 5,  n: 'Sky Blue',   h: '#55AAFF' },
+  { v: 6,  n: 'Cerulean',   h: '#00AAFF' },
+  { v: 7,  n: 'Emerald',    h: '#00FF55' },
+  { v: 8,  n: 'Mint',       h: '#55FFAA' },
+  { v: 9,  n: 'Amber',      h: '#FFAA00' },
+  { v: 10, n: 'Orange',     h: '#FF5500' },
+  { v: 11, n: 'Crimson',    h: '#FF0055' },
+  { v: 12, n: 'Violet',     h: '#AA55FF' }
+];
 
 var BUILTIN_LABELS = {
   0: 'Auto (Pebble Complication)',
@@ -185,6 +205,10 @@ function getConfig() {
     return {
       theme: Math.max(0, Math.min(3, parseInt(raw.theme, 10) || 0)),
       layout: Math.max(0, Math.min(2, parseInt(raw.layout, 10) || 0)),
+      tileBg: Math.max(0, Math.min(2, parseInt(raw.tileBg, 10) || 0)),
+      clockColor: Math.max(0, Math.min(12, parseInt(raw.clockColor, 10) || 0)),
+      colonColor: Math.max(0, Math.min(12, parseInt(raw.colonColor, 10) || 0)),
+      dateColor: Math.max(0, Math.min(12, parseInt(raw.dateColor, 10) || 0)),
       dateFmt: Math.max(0, Math.min(2, parseInt(raw.dateFmt, 10) || 0)),
       flickMode: parsedFlick,
       pageTrigger: parsedTrigger,
@@ -531,6 +555,10 @@ function sendConfigToWatch(cfg) {
   var dict = {
     THEME: cfg.theme,
     LAYOUT: cfg.layout,
+    TILE_BG: cfg.tileBg,
+    CLOCK_COLOR: cfg.clockColor,
+    COLON_COLOR: cfg.colonColor,
+    DATE_COLOR: cfg.dateColor,
     DATE_FMT: cfg.dateFmt,
     FLICK_MODE: cfg.flickMode,
     PAGE_TRIGGER: cfg.pageTrigger,
@@ -730,6 +758,11 @@ function buildConfigHtml(cfg, plugins) {
     'label.inner{margin:8px 0 4px}' +
     'select{width:100%;padding:10px;border-radius:10px;border:1px solid #262e42;background:#121620;color:#fff;font-size:14px}' +
     '.note{font-size:12px;color:#6c768d;margin:8px 0 4px;line-height:1.4}' +
+    '.sw-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 2px}' +
+    '.sw{width:30px;height:30px;border-radius:50%;border:2px solid #2b344a;padding:0;background:#182032;color:#dce3ef;font-size:10px;font-weight:800;cursor:pointer;box-sizing:border-box}' +
+    '.sw.auto{width:auto;padding:0 10px;border-radius:15px}' +
+    '.sw.sel{border-color:#fff;box-shadow:0 0 0 2px #38bdf8}' +
+    '.sw-val{color:#cbd5e1;font-weight:600;text-transform:none;letter-spacing:0}' +
     '.save{margin-top:24px;width:100%;padding:14px;border:none;border-radius:13px;background:#38bdf8;color:#03121a;font-size:16px;font-weight:800;cursor:pointer}' +
     '</style></head><body><div class="wrap">' +
     '<h1>Modular Bento</h1>' +
@@ -775,6 +808,14 @@ function buildConfigHtml(cfg, plugins) {
       '<option value="1"' + (cfg.layout === 1 ? ' selected' : '') + '>Circular Gauges</option>' +
       '<option value="2"' + (cfg.layout === 2 ? ' selected' : '') + '>Swiss Hairline Columns</option>' +
     '</select>' +
+    '<div id="tilebgwrap">' +
+      '<label>Tile Background</label>' +
+      '<select id="tilebg">' +
+        '<option value="0"' + (cfg.tileBg === 0 ? ' selected' : '') + '>Outline Only (Default)</option>' +
+        '<option value="1"' + (cfg.tileBg === 1 ? ' selected' : '') + '>Borderless Clean</option>' +
+        '<option value="2"' + (cfg.tileBg === 2 ? ' selected' : '') + '>Filled Card</option>' +
+      '</select>' +
+    '</div>' +
     '<label>Color Theme</label>' +
     '<select id="theme">' +
       '<option value="0"' + (cfg.theme === 0 ? ' selected' : '') + '>Obsidian Blue (Default)</option>' +
@@ -782,6 +823,15 @@ function buildConfigHtml(cfg, plugins) {
       '<option value="2"' + (cfg.theme === 2 ? ' selected' : '') + '>Tesla Crimson</option>' +
       '<option value="3"' + (cfg.theme === 3 ? ' selected' : '') + '>Daylight Paper</option>' +
     '</select>' +
+    '<label>Clock Color · <span class="sw-val" id="clockcolor_lbl">Auto</span></label>' +
+    '<input type="hidden" id="clockcolor" value="' + cfg.clockColor + '">' +
+    '<div class="sw-row" id="clockcolor_sw"></div>' +
+    '<label>Colon Color · <span class="sw-val" id="coloncolor_lbl">Auto</span></label>' +
+    '<input type="hidden" id="coloncolor" value="' + cfg.colonColor + '">' +
+    '<div class="sw-row" id="coloncolor_sw"></div>' +
+    '<label>Date Color · <span class="sw-val" id="datecolor_lbl">Auto</span></label>' +
+    '<input type="hidden" id="datecolor" value="' + cfg.dateColor + '">' +
+    '<div class="sw-row" id="datecolor_sw"></div>' +
     '<label>Date Format</label>' +
     '<select id="datefmt">' +
       '<option value="0"' + (cfg.dateFmt === 0 ? ' selected' : '') + '>TUE · DEC 30</option>' +
@@ -793,17 +843,22 @@ function buildConfigHtml(cfg, plugins) {
     'var PLUGINS=' + safeJsonForScript(pluginOpts) + ';' +
     'var BUILTINS=' + safeJsonForScript(BUILTIN_LABELS) + ';' +
     'var STYLES=' + safeJsonForScript(STYLE_LABELS) + ';' +
+    'var COLORS=' + safeJsonForScript(COLOR_OPTIONS) + ';' +
     'var CUR_VALS=' + safeJsonForScript(curSlotVals) + ';' +
     'var CUR_STYLES=' + safeJsonForScript(curSlotStyles) + ';' +
+    'function buildSwatches(id){var inp=document.getElementById(id);var row=document.getElementById(id+"_sw");var lbl=document.getElementById(id+"_lbl");var cur=parseInt(inp.value,10)||0;' +
+    'function sync(){var btns=row.querySelectorAll("button");for(var j=0;j<btns.length;j++){var bv=parseInt(btns[j].getAttribute("data-v"),10);btns[j].className="sw"+(bv===0?" auto":"")+(bv===cur?" sel":"");if(bv===cur)lbl.textContent=COLORS[j].n;}}' +
+    'COLORS.forEach(function(c){var b=document.createElement("button");b.type="button";b.setAttribute("data-v",String(c.v));b.title=c.n;if(c.v===0){b.textContent="Auto";}else{b.style.background=c.h;}b.addEventListener("click",function(){cur=c.v;inp.value=String(c.v);sync();});row.appendChild(b);});sync();}' +
     'function addOpt(sel,val,txt,isSel){var o=document.createElement("option");o.value=val;o.textContent=txt;if(isSel)o.selected=true;sel.appendChild(o);}' +
     'function populate(){for(var i=0;i<' + SLOT_COUNT + ';i++){var sel=document.getElementById("slot"+i);var cur=CUR_VALS[i];' +
     'Object.keys(BUILTINS).forEach(function(k){var v="mode:"+k;var txt=(k==="0")?("Auto (Pebble Complication #"+(i+1)+")"):BUILTINS[k];addOpt(sel,v,txt,cur===v);});' +
     'PLUGINS.forEach(function(p){addOpt(sel,p.v,p.t,cur===p.v);});' +
     'var st=document.getElementById("style"+i);Object.keys(STYLES).forEach(function(sk){var sn=parseInt(sk,10);addOpt(st,String(sn),STYLES[sk],CUR_STYLES[i]===sn);});}}' +
     'function syncTriggerUi(){var t=parseInt(document.getElementById("pagetrigger").value,10);var off=t===4;var usesSens=t===0||t===1;var usesBehav=t===0||t===1||t===3;document.getElementById("senswrap").style.display=usesSens?"block":"none";document.getElementById("behavwrap").style.display=usesBehav?"block":"none";document.getElementById("p2head").style.display=off?"none":"block";document.getElementById("p2wrap").style.display=off?"none":"block";}' +
-    'document.getElementById("pagetrigger").addEventListener("change",syncTriggerUi);populate();syncTriggerUi();' +
+    'function syncLayoutUi(){var isBento=document.getElementById("layout").value==="0";document.getElementById("tilebgwrap").style.display=isBento?"block":"none";}' +
+    'document.getElementById("pagetrigger").addEventListener("change",syncTriggerUi);document.getElementById("layout").addEventListener("change",syncLayoutUi);populate();buildSwatches("clockcolor");buildSwatches("coloncolor");buildSwatches("datecolor");syncTriggerUi();syncLayoutUi();' +
     'function parseSlot(idx){var v=document.getElementById("slot"+idx).value;var st=parseInt(document.getElementById("style"+idx).value,10)||0;if(v.indexOf("plugin:")===0){var p=v.slice(7).split("|");return {mode:0,style:st,category:p[0],item:p[1],property:p[2]||"",index:0,label:p[3]||""};}return {mode:parseInt(v.slice(5),10)||0,style:st,category:"",item:"",property:"",index:0,label:""};}' +
-    'function save(){var slots=[];for(var i=0;i<' + SLOT_COUNT + ';i++)slots.push(parseSlot(i));var out={theme:parseInt(document.getElementById("theme").value,10)||0,layout:parseInt(document.getElementById("layout").value,10)||0,dateFmt:parseInt(document.getElementById("datefmt").value,10)||0,flickMode:parseInt(document.getElementById("flickmode").value,10)||0,pageTrigger:parseInt(document.getElementById("pagetrigger").value,10)||0,triggerSens:parseInt(document.getElementById("triggersens").value,10)||0,slots:slots};var rt=(location.href.match(/[?&]return_to=([^&#]*)/)||[])[1];var base=rt?decodeURIComponent(rt):"pebblejs://close#";location.href=base+encodeURIComponent(JSON.stringify(out));}' +
+    'function save(){var slots=[];for(var i=0;i<' + SLOT_COUNT + ';i++)slots.push(parseSlot(i));var out={theme:parseInt(document.getElementById("theme").value,10)||0,layout:parseInt(document.getElementById("layout").value,10)||0,tileBg:parseInt(document.getElementById("tilebg").value,10)||0,clockColor:parseInt(document.getElementById("clockcolor").value,10)||0,colonColor:parseInt(document.getElementById("coloncolor").value,10)||0,dateColor:parseInt(document.getElementById("datecolor").value,10)||0,dateFmt:parseInt(document.getElementById("datefmt").value,10)||0,flickMode:parseInt(document.getElementById("flickmode").value,10)||0,pageTrigger:parseInt(document.getElementById("pagetrigger").value,10)||0,triggerSens:parseInt(document.getElementById("triggersens").value,10)||0,slots:slots};var rt=(location.href.match(/[?&]return_to=([^&#]*)/)||[])[1];var base=rt?decodeURIComponent(rt):"pebblejs://close#";location.href=base+encodeURIComponent(JSON.stringify(out));}' +
     '</scr' + 'ipt></body></html>';
 }
 

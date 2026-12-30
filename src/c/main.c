@@ -5,7 +5,7 @@
 #define PERSIST_KEY_CFG    1
 #define PERSIST_KEY_PAGE0  2
 #define PERSIST_KEY_PAGE1  3
-#define PERSIST_VERSION    5
+#define PERSIST_VERSION    6
 #define ICON_SIZE_MAX      48
 #define FLICK_RETURN_MS    10000
 
@@ -13,6 +13,10 @@ typedef struct {
   uint8_t version;
   uint8_t theme;
   uint8_t layout;
+  uint8_t tile_bg;
+  uint8_t clock_color;
+  uint8_t colon_color;
+  uint8_t date_color;
   uint8_t date_fmt;
   uint8_t flick_mode;
   uint8_t page_trigger;
@@ -31,6 +35,10 @@ static uint8_t      s_slot_mono[SLOT_COUNT];
 
 static uint8_t      s_theme             = THEME_OBSIDIAN;
 static uint8_t      s_layout            = LAYOUT_BENTO;
+static uint8_t      s_tile_bg           = TILE_BG_OUTLINE;
+static uint8_t      s_clock_color       = COLOR_THEME_DEFAULT;
+static uint8_t      s_colon_color       = COLOR_THEME_DEFAULT;
+static uint8_t      s_date_color        = COLOR_THEME_DEFAULT;
 static uint8_t      s_date_fmt          = 0;
 static uint8_t      s_flick_mode        = FLICK_AUTO_RETURN;
 static uint8_t      s_page_trigger      = TRIGGER_SOFT_TAP;
@@ -113,6 +121,44 @@ static ThemePalette get_palette(FaceTheme t) {
 #endif
 }
 
+static GColor resolve_color_choice(uint8_t choice, GColor fallback) {
+#if defined(PBL_COLOR)
+  switch ((ColorChoice)choice) {
+    case COLOR_WHITE:      return GColorWhite;
+    case COLOR_LIGHT_GRAY: return GColorLightGray;
+    case COLOR_DARK_GRAY:  return GColorDarkGray;
+    case COLOR_BLACK:      return GColorBlack;
+    case COLOR_SKY_BLUE:   return GColorPictonBlue;
+    case COLOR_CERULEAN:   return GColorVividCerulean;
+    case COLOR_EMERALD:    return GColorMalachite;
+    case COLOR_MINT:       return GColorMediumAquamarine;
+    case COLOR_AMBER:      return GColorChromeYellow;
+    case COLOR_ORANGE:     return GColorOrange;
+    case COLOR_CRIMSON:    return GColorFolly;
+    case COLOR_VIOLET:     return GColorLavenderIndigo;
+    case COLOR_THEME_DEFAULT:
+    default:
+      return fallback;
+  }
+#else
+  (void)choice;
+  return fallback;
+#endif
+}
+
+#if defined(PBL_COLOR)
+static GColor lerp_gcolor(GColor bg, GColor fg, int num, int den) {
+  int rem = den - num;
+  int half = den / 2;
+  GColor out;
+  out.a = 3;
+  out.r = (uint8_t)((bg.r * rem + fg.r * num + half) / den);
+  out.g = (uint8_t)((bg.g * rem + fg.g * num + half) / den);
+  out.b = (uint8_t)((bg.b * rem + fg.b * num + half) / den);
+  return out;
+}
+#endif
+
 static void clear_slot_bitmap(int idx) {
   if (idx < 0 || idx >= SLOT_COUNT) return;
   if (s_slot_bitmaps[idx]) {
@@ -169,6 +215,10 @@ static void save_state(void) {
     .version = PERSIST_VERSION,
     .theme = s_theme,
     .layout = s_layout,
+    .tile_bg = s_tile_bg,
+    .clock_color = s_clock_color,
+    .colon_color = s_colon_color,
+    .date_color = s_date_color,
     .date_fmt = s_date_fmt,
     .flick_mode = s_flick_mode,
     .page_trigger = s_page_trigger,
@@ -190,6 +240,10 @@ static void load_state(void) {
       pc.version == PERSIST_VERSION) {
     s_theme        = clamp_enum(pc.theme, THEME_MAX, THEME_OBSIDIAN);
     s_layout       = clamp_enum(pc.layout, LAYOUT_MAX, LAYOUT_BENTO);
+    s_tile_bg      = clamp_enum(pc.tile_bg, TILE_BG_MAX, TILE_BG_OUTLINE);
+    s_clock_color  = clamp_enum(pc.clock_color, COLOR_CHOICE_MAX, COLOR_THEME_DEFAULT);
+    s_colon_color  = clamp_enum(pc.colon_color, COLOR_CHOICE_MAX, COLOR_THEME_DEFAULT);
+    s_date_color   = clamp_enum(pc.date_color, COLOR_CHOICE_MAX, COLOR_THEME_DEFAULT);
     s_date_fmt     = clamp_enum(pc.date_fmt, 2, 0);
     s_flick_mode   = clamp_enum(pc.flick_mode, FLICK_MODE_MAX, FLICK_AUTO_RETURN);
     s_page_trigger = clamp_enum(pc.page_trigger, PAGE_TRIGGER_MAX, TRIGGER_SOFT_TAP);
@@ -324,18 +378,19 @@ static void draw_aa_time(GContext *ctx, int screen_w, int screen_h, int cy,
   int x_mm = x_col + fs->colon_gap;
   int top_y = cy - (int)fs->cap_height / 2;
 
+  GColor clock_col = resolve_color_choice(s_clock_color, pal->fg);
+  GColor colon_col = resolve_color_choice(s_colon_color, pal->date);
   GColor shades[4];
 #if defined(PBL_COLOR)
-  bool light_bg = gcolor_equal(pal->bg, GColorWhite);
   shades[0] = pal->bg;
-  shades[1] = light_bg ? GColorLightGray : GColorDarkGray;
-  shades[2] = light_bg ? GColorDarkGray  : GColorLightGray;
-  shades[3] = pal->fg;
+  shades[1] = lerp_gcolor(pal->bg, clock_col, 1, 3);
+  shades[2] = lerp_gcolor(pal->bg, clock_col, 2, 3);
+  shades[3] = clock_col;
 #else
   shades[0] = pal->bg;
   shades[1] = pal->bg;
-  shades[2] = pal->fg;
-  shades[3] = pal->fg;
+  shades[2] = clock_col;
+  shades[3] = clock_col;
 #endif
 
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
@@ -359,12 +414,12 @@ static void draw_aa_time(GContext *ctx, int screen_w, int screen_h, int cy,
     graphics_release_frame_buffer(ctx, fb);
   }
 
-  // Crisp accent-colored square colon centered inside the gap
+  // Crisp customizable square colon centered inside the gap
   int dot_sz = fs->colon_dot;
   int col_cx = x_col + fs->colon_gap / 2;
   int dot_y1 = top_y + ((int)fs->cap_height * 34) / 100;
   int dot_y2 = top_y + ((int)fs->cap_height * 66) / 100;
-  graphics_context_set_fill_color(ctx, pal->date);
+  graphics_context_set_fill_color(ctx, colon_col);
   graphics_fill_rect(ctx, GRect(col_cx - dot_sz / 2, dot_y1 - dot_sz / 2, dot_sz, dot_sz), 0, GCornerNone);
   graphics_fill_rect(ctx, GRect(col_cx - dot_sz / 2, dot_y2 - dot_sz / 2, dot_sz, dot_sz), 0, GCornerNone);
 }
@@ -634,25 +689,33 @@ static void draw_slot_bento(GContext *ctx, int idx, FaceRect r, const SlotData *
                             SlotStyle style, const ThemePalette *pal, GColor accent, bool compact) {
   GRect box = GRect(r.x, r.y, r.w, r.h);
   int rad = compact ? 6 : 9;
+  GColor tile_bg = pal->bg;
+
+  if (s_tile_bg == TILE_BG_FILLED) {
 #if defined(PBL_COLOR)
-  graphics_context_set_fill_color(ctx, pal->pill);
-  graphics_fill_rect(ctx, box, rad, GCornersAll);
-  graphics_context_set_stroke_color(ctx, pal->pill_border);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_round_rect(ctx, box, rad);
+    tile_bg = pal->pill;
+    graphics_context_set_fill_color(ctx, tile_bg);
+    graphics_fill_rect(ctx, box, rad, GCornersAll);
+    graphics_context_set_stroke_color(ctx, pal->pill_border);
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_draw_round_rect(ctx, box, rad);
 #else
-  graphics_context_set_fill_color(ctx, pal->bg);
-  graphics_fill_rect(ctx, box, rad, GCornersAll);
-  graphics_context_set_stroke_color(ctx, pal->fg);
-  graphics_draw_round_rect(ctx, box, rad);
+    graphics_context_set_fill_color(ctx, pal->bg);
+    graphics_fill_rect(ctx, box, rad, GCornersAll);
+    graphics_context_set_stroke_color(ctx, pal->fg);
+    graphics_draw_round_rect(ctx, box, rad);
 #endif
+  } else if (s_tile_bg == TILE_BG_OUTLINE) {
+    graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorDarkGray, pal->fg));
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_draw_round_rect(ctx, box, rad);
+  }
 
   // Header band: state-aware vector icon in Auto/Icon styles, else micro-label
   bool show_header_icon = (sd->icon_id != ICON_NONE && style != SLOT_STYLE_TEXT && !sd->is_image);
   GColor state_col = show_header_icon
     ? slot_icon_color((SlotIcon)sd->icon_id, sd->pct, pal, accent)
     : accent;
-  GColor tile_bg = PBL_IF_COLOR_ELSE(pal->pill, pal->bg);
 
   if (show_header_icon) {
     draw_slot_icon(ctx, r.x + r.w / 2, r.y + (compact ? 8 : 9),
@@ -810,13 +873,14 @@ static void draw_top_date(GContext *ctx, int w, bool is_round,
                   s_date_fmt, geo->quick_view, date_buf, sizeof(date_buf));
   GFont f_date = fonts_get_system_font(
     (is_round && w >= 240) ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
-  graphics_context_set_text_color(ctx, pal->date);
+  GColor date_col = resolve_color_choice(s_date_color, pal->date);
+  graphics_context_set_text_color(ctx, date_col);
   graphics_draw_text(ctx, date_buf, f_date,
                      GRect(geo->date_rect.x, geo->date_rect.y, geo->date_rect.w, geo->date_rect.h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
   if (!s_bt_connected && !is_round) {
-    graphics_context_set_stroke_color(ctx, pal->date);
+    graphics_context_set_stroke_color(ctx, date_col);
     graphics_draw_circle(ctx, GPoint(w - 10, geo->date_rect.y + 8), 3);
   }
 }
@@ -1092,6 +1156,10 @@ static void inbox_received(DictionaryIterator *it, void *ctx) {
 
   if ((t = dict_find(it, MESSAGE_KEY_THEME)))       { s_theme = clamp_enum(t->value->int32, THEME_MAX, THEME_OBSIDIAN); dirty = true; }
   if ((t = dict_find(it, MESSAGE_KEY_LAYOUT)))      { s_layout = clamp_enum(t->value->int32, LAYOUT_MAX, LAYOUT_BENTO); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_TILE_BG)))     { s_tile_bg = clamp_enum(t->value->int32, TILE_BG_MAX, TILE_BG_OUTLINE); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_CLOCK_COLOR))) { s_clock_color = clamp_enum(t->value->int32, COLOR_CHOICE_MAX, COLOR_THEME_DEFAULT); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_COLON_COLOR))) { s_colon_color = clamp_enum(t->value->int32, COLOR_CHOICE_MAX, COLOR_THEME_DEFAULT); dirty = true; }
+  if ((t = dict_find(it, MESSAGE_KEY_DATE_COLOR)))  { s_date_color = clamp_enum(t->value->int32, COLOR_CHOICE_MAX, COLOR_THEME_DEFAULT); dirty = true; }
   if ((t = dict_find(it, MESSAGE_KEY_DATE_FMT)))    { s_date_fmt = clamp_enum(t->value->int32, 2, 0); dirty = true; }
   bool trigger_dirty = false;
   Tuple *pt_t = dict_find(it, MESSAGE_KEY_PAGE_TRIGGER);

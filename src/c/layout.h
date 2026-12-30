@@ -24,6 +24,30 @@ typedef enum {
 #define LAYOUT_MAX LAYOUT_HAIRLINE
 
 typedef enum {
+  TILE_BG_OUTLINE    = 0, // default: transparent (bg) fill + subtle DarkGray outline
+  TILE_BG_BORDERLESS = 1, // transparent (bg) fill, no border
+  TILE_BG_FILLED     = 2, // filled theme pill card + pill border
+} TileBg;
+#define TILE_BG_MAX TILE_BG_FILLED
+
+typedef enum {
+  COLOR_THEME_DEFAULT = 0,  // Auto (follows Color Theme)
+  COLOR_WHITE         = 1,
+  COLOR_LIGHT_GRAY    = 2,
+  COLOR_DARK_GRAY     = 3,
+  COLOR_BLACK         = 4,
+  COLOR_SKY_BLUE      = 5,  // GColorPictonBlue
+  COLOR_CERULEAN      = 6,  // GColorVividCerulean
+  COLOR_EMERALD       = 7,  // GColorMalachite
+  COLOR_MINT          = 8,  // GColorMediumAquamarine
+  COLOR_AMBER         = 9,  // GColorChromeYellow
+  COLOR_ORANGE        = 10, // GColorOrange
+  COLOR_CRIMSON       = 11, // GColorFolly
+  COLOR_VIOLET        = 12, // GColorLavenderIndigo
+} ColorChoice;
+#define COLOR_CHOICE_MAX COLOR_VIOLET
+
+typedef enum {
   SLOT_AUTO_PLUGIN = 0, // use fresh plugin data when present, else fallback
   SLOT_WATCH_BAT   = 1,
   SLOT_STEPS       = 2,

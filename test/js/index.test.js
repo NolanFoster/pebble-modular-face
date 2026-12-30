@@ -17,6 +17,10 @@ describe('Modular Bento PKJS', function () {
     var cfg = m.getConfig();
     expect(cfg.theme).toBe(0);
     expect(cfg.layout).toBe(0);
+    expect(cfg.tileBg).toBe(0);
+    expect(cfg.clockColor).toBe(0);
+    expect(cfg.colonColor).toBe(0);
+    expect(cfg.dateColor).toBe(0);
     expect(cfg.dateFmt).toBe(0);
     expect(cfg.flickMode).toBe(0);
     expect(cfg.pageTrigger).toBe(0);
@@ -175,6 +179,16 @@ describe('Modular Bento PKJS', function () {
     expect(html).toContain('Text / Value');
     expect(html).toContain('2 plugin sources discovered');
     expect(html).toContain('Bento Pill Tiles (Default)');
+    expect(html).toContain('Tile Background');
+    expect(html).toContain('Outline Only (Default)');
+    expect(html).toContain('Borderless Clean');
+    expect(html).toContain('Filled Card');
+    expect(html).toContain('Clock Color');
+    expect(html).toContain('Colon Color');
+    expect(html).toContain('Date Color');
+    expect(html).toContain('Sky Blue');
+    expect(html).toContain('Emerald');
+    expect(html).toContain('Crimson');
     expect(html).toContain('Obsidian Blue (Default)');
   });
 
