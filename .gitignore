@@ -6,3 +6,4 @@ build-test/
 __pycache__/
 *.pyc
 package-lock.json
+.lock-waf_*

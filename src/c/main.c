@@ -55,7 +55,7 @@ static ThemePalette get_palette(FaceTheme t) {
       return (ThemePalette){
         .bg = GColorWhite, .fg = GColorBlack, .date = GColorRed,
         .dim = GColorDarkGray, .track = GColorLightGray, .rule = GColorLightGray,
-        .pill = GColorLightGray, .pill_border = GColorDarkGray,
+        .pill = GColorWhite, .pill_border = GColorDarkGray,
         .accents = { GColorCobaltBlue, GColorIslamicGreen, GColorWindsorTan },
       };
     case THEME_OBSIDIAN:
