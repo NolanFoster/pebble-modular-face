@@ -1,6 +1,6 @@
 # Simple Modular — Pebble Watchface
 
-An Apple-Watch-inspired modular watchface for Pebble built with **extra-tall Antonio** typography and **PebbleOS Manifest v2 Plugins & Complications**.
+A clean, modern modular watchface for Pebble built with **extra-tall Antonio** typography and **PebbleOS Manifest v2 Plugins & Complications**.
 
 ## Highlights
 - **Top:** Crisp date (`TUE · DEC 30`, 3 formats, customizable color) + subtle disconnected Bluetooth indicator.
