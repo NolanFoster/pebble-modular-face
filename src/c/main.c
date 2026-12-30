@@ -5,7 +5,7 @@
 #define PERSIST_KEY_CFG    1
 #define PERSIST_KEY_PAGE0  2
 #define PERSIST_KEY_PAGE1  3
-#define PERSIST_VERSION    6
+#define PERSIST_VERSION    7
 #define ICON_SIZE_MAX      48
 #define FLICK_RETURN_MS    10000
 
@@ -26,7 +26,8 @@ typedef struct {
 } PersistConfig;
 
 _Static_assert(sizeof(PersistConfig) <= PERSIST_DATA_MAX_LENGTH, "PersistConfig exceeds 256B limit");
-_Static_assert(sizeof(SlotData) * SLOTS_PER_PAGE <= PERSIST_DATA_MAX_LENGTH, "SlotData page exceeds 256B limit");
+_Static_assert(sizeof(SlotData) * PAGE1_SLOT_COUNT <= PERSIST_DATA_MAX_LENGTH, "SlotData page 1 exceeds 256B limit");
+_Static_assert(sizeof(SlotData) * PAGE2_SLOT_COUNT <= PERSIST_DATA_MAX_LENGTH, "SlotData page 2 exceeds 256B limit");
 
 static Window      *s_window;
 static Layer       *s_canvas;
@@ -50,11 +51,11 @@ static GestureState s_gesture;
 
 static uint8_t   s_slot_modes[SLOT_COUNT] = {
   SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN,
-  SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN
+  SLOT_AUTO_PLUGIN, SLOT_AUTO_PLUGIN
 };
 static uint8_t   s_slot_styles[SLOT_COUNT] = {
   SLOT_STYLE_AUTO, SLOT_STYLE_AUTO, SLOT_STYLE_AUTO,
-  SLOT_STYLE_AUTO, SLOT_STYLE_AUTO, SLOT_STYLE_AUTO
+  SLOT_STYLE_AUTO, SLOT_STYLE_AUTO
 };
 static SlotData  s_plugin_slots[SLOT_COUNT];
 
@@ -227,8 +228,8 @@ static void save_state(void) {
   memcpy(pc.slot_modes, s_slot_modes, sizeof(s_slot_modes));
   memcpy(pc.slot_styles, s_slot_styles, sizeof(s_slot_styles));
   persist_write_data(PERSIST_KEY_CFG, &pc, sizeof(pc));
-  persist_write_data(PERSIST_KEY_PAGE0, &s_plugin_slots[0], sizeof(SlotData) * SLOTS_PER_PAGE);
-  persist_write_data(PERSIST_KEY_PAGE1, &s_plugin_slots[SLOTS_PER_PAGE], sizeof(SlotData) * SLOTS_PER_PAGE);
+  persist_write_data(PERSIST_KEY_PAGE0, &s_plugin_slots[0], sizeof(SlotData) * PAGE1_SLOT_COUNT);
+  persist_write_data(PERSIST_KEY_PAGE1, &s_plugin_slots[PAGE1_SLOT_COUNT], sizeof(SlotData) * PAGE2_SLOT_COUNT);
 }
 
 static void load_state(void) {
@@ -253,12 +254,13 @@ static void load_state(void) {
       s_slot_styles[i] = clamp_enum(pc.slot_styles[i], SLOT_STYLE_MAX, SLOT_STYLE_AUTO);
     }
 
-    SlotData page_buf[SLOTS_PER_PAGE];
-    if (persist_read_data(PERSIST_KEY_PAGE0, page_buf, sizeof(page_buf)) == (int)sizeof(page_buf)) {
-      memcpy(&s_plugin_slots[0], page_buf, sizeof(page_buf));
+    SlotData page1_buf[PAGE1_SLOT_COUNT];
+    if (persist_read_data(PERSIST_KEY_PAGE0, page1_buf, sizeof(page1_buf)) == (int)sizeof(page1_buf)) {
+      memcpy(&s_plugin_slots[0], page1_buf, sizeof(page1_buf));
     }
-    if (persist_read_data(PERSIST_KEY_PAGE1, page_buf, sizeof(page_buf)) == (int)sizeof(page_buf)) {
-      memcpy(&s_plugin_slots[SLOTS_PER_PAGE], page_buf, sizeof(page_buf));
+    SlotData page2_buf[PAGE2_SLOT_COUNT];
+    if (persist_read_data(PERSIST_KEY_PAGE1, page2_buf, sizeof(page2_buf)) == (int)sizeof(page2_buf)) {
+      memcpy(&s_plugin_slots[PAGE1_SLOT_COUNT], page2_buf, sizeof(page2_buf));
     }
     for (int i = 0; i < SLOT_COUNT; i++) {
       s_plugin_slots[i].label[sizeof(s_plugin_slots[i].label) - 1] = '\0';
@@ -942,29 +944,33 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
       draw_page_indicator(ctx, full.size.w / 2, geo.rule_y - 6, s_page, &pal);
     }
   } else if (paging_enabled()) {
-    draw_page_indicator(ctx, full.size.w / 2, geo.slots[1].y - 6, s_page, &pal);
+    int ind_y = (s_page == PAGE_SLOTS_2) ? (geo.page2_slots[0].y - 6) : (geo.slots[1].y - 6);
+    draw_page_indicator(ctx, full.size.w / 2, ind_y, s_page, &pal);
   } else if (s_layout == LAYOUT_BENTO) {
     int bw = full.size.w / 6;
     graphics_context_set_fill_color(ctx, pal.date);
     graphics_fill_rect(ctx, GRect((full.size.w - bw) / 2, geo.slots[1].y - 6, bw, 2), 0, GCornerNone);
   }
 
-  // 3. Bottom 3 Complication Slots (active page)
+  // 3. Bottom Complication Slots (active page: 3 on Page 1, 2 centered on Page 2)
   int32_t now_epoch = (int32_t)time(NULL);
   int week_num = current_week_number(&s_now);
   uint8_t slot_page = (s_page < 2) ? s_page : 0;
-  for (int i = 0; i < SLOTS_PER_PAGE; i++) {
-    int slot_idx = slot_page * SLOTS_PER_PAGE + i;
+  int page_count = (slot_page == 0) ? PAGE1_SLOT_COUNT : PAGE2_SLOT_COUNT;
+  int base_idx   = (slot_page == 0) ? 0 : PAGE1_SLOT_COUNT;
+  const FaceRect *slot_rects = (slot_page == 0) ? geo.slots : geo.page2_slots;
+  for (int i = 0; i < page_count; i++) {
+    int slot_idx = base_idx + i;
     SlotData sd;
     resolve_slot_display(slot_idx, (SlotMode)s_slot_modes[slot_idx], &s_plugin_slots[slot_idx],
                          now_epoch, s_battery, s_battery_charging, s_steps, s_hr, week_num,
                          s_bt_connected, &sd);
     if (s_layout == LAYOUT_BENTO) {
-      draw_slot_bento(ctx, slot_idx, geo.slots[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
+      draw_slot_bento(ctx, slot_idx, slot_rects[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
     } else if (s_layout == LAYOUT_CIRCULAR) {
-      draw_slot_circular(ctx, slot_idx, geo.slots[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
+      draw_slot_circular(ctx, slot_idx, slot_rects[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
     } else {
-      draw_slot_hairline(ctx, slot_idx, i, geo.slots[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
+      draw_slot_hairline(ctx, slot_idx, i, slot_rects[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
     }
   }
 }
@@ -1193,14 +1199,12 @@ static void inbox_received(DictionaryIterator *it, void *ctx) {
   if ((t = dict_find(it, MESSAGE_KEY_SLOT2_MODE)))  { s_slot_modes[2] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
   if ((t = dict_find(it, MESSAGE_KEY_SLOT3_MODE)))  { s_slot_modes[3] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
   if ((t = dict_find(it, MESSAGE_KEY_SLOT4_MODE)))  { s_slot_modes[4] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
-  if ((t = dict_find(it, MESSAGE_KEY_SLOT5_MODE)))  { s_slot_modes[5] = clamp_enum(t->value->int32, SLOT_MODE_MAX, SLOT_AUTO_PLUGIN); dirty = true; }
 
   if ((t = dict_find(it, MESSAGE_KEY_SLOT0_STYLE))) { s_slot_styles[0] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
   if ((t = dict_find(it, MESSAGE_KEY_SLOT1_STYLE))) { s_slot_styles[1] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
   if ((t = dict_find(it, MESSAGE_KEY_SLOT2_STYLE))) { s_slot_styles[2] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
   if ((t = dict_find(it, MESSAGE_KEY_SLOT3_STYLE))) { s_slot_styles[3] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
   if ((t = dict_find(it, MESSAGE_KEY_SLOT4_STYLE))) { s_slot_styles[4] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
-  if ((t = dict_find(it, MESSAGE_KEY_SLOT5_STYLE))) { s_slot_styles[5] = clamp_enum(t->value->int32, SLOT_STYLE_MAX, SLOT_STYLE_AUTO); dirty = true; }
 
   if (dirty) {
     save_state();

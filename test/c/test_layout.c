@@ -159,10 +159,49 @@ void test_compute_face_geometry_emery_and_round(void) {
   TEST_ASSERT_TRUE(gb.slots[0].y < gb.slots[1].y);
   TEST_ASSERT_TRUE(gb.slots[2].y < gb.slots[1].y);
 
+  // Page 2 centered 2-slot geometry on Emery (200x228 Bento)
+  TEST_ASSERT_EQUAL_INT(em.slots[0].w, em.page2_slots[0].w);
+  TEST_ASSERT_EQUAL_INT(em.page2_slots[0].w, em.page2_slots[1].w);
+  TEST_ASSERT_TRUE(em.page2_slots[0].x + em.page2_slots[0].w < em.page2_slots[1].x);
+  TEST_ASSERT_EQUAL_INT(em.page2_slots[0].y, em.page2_slots[1].y);
+  TEST_ASSERT_TRUE(em.page2_slots[0].y >= em.time_y + em.time_h);
+  TEST_ASSERT_TRUE(em.page2_slots[1].x + em.page2_slots[1].w <= 200);
+  TEST_ASSERT_TRUE(em.page2_slots[0].y + em.page2_slots[0].h <= 228);
+  int em_p2_left_margin = em.page2_slots[0].x;
+  int em_p2_right_margin = 200 - (em.page2_slots[1].x + em.page2_slots[1].w);
+  TEST_ASSERT_INT_WITHIN(1, em_p2_left_margin, em_p2_right_margin);
+
+  // Page 2 centered 2-slot geometry on Gabbro (260x260 round Bento)
+  TEST_ASSERT_EQUAL_INT(gb.slots[0].w, gb.page2_slots[0].w);
+  TEST_ASSERT_EQUAL_INT(gb.page2_slots[0].w, gb.page2_slots[1].w);
+  TEST_ASSERT_TRUE(gb.page2_slots[0].x + gb.page2_slots[0].w < gb.page2_slots[1].x);
+  TEST_ASSERT_EQUAL_INT(gb.page2_slots[0].y, gb.page2_slots[1].y);
+  TEST_ASSERT_TRUE(gb.page2_slots[0].x >= 0);
+  TEST_ASSERT_TRUE(gb.page2_slots[1].x + gb.page2_slots[1].w <= 260);
+  TEST_ASSERT_TRUE(gb.page2_slots[0].y + gb.page2_slots[0].h <= 260);
+  int gb_p2_left_margin = gb.page2_slots[0].x;
+  int gb_p2_right_margin = 260 - (gb.page2_slots[1].x + gb.page2_slots[1].w);
+  TEST_ASSERT_INT_WITHIN(1, gb_p2_left_margin, gb_p2_right_margin);
+
   // Circular layout keeps slots inside bounds on compact Basalt
   FaceGeometry ba = compute_face_geometry(144, 168, 168, false, LAYOUT_CIRCULAR);
   TEST_ASSERT_EQUAL_INT(ba.slots[0].w, ba.slots[1].w);
   TEST_ASSERT_TRUE(ba.slots[2].x + ba.slots[2].w <= 144);
+  TEST_ASSERT_EQUAL_INT(ba.slots[0].w, ba.page2_slots[0].w);
+  TEST_ASSERT_TRUE(ba.page2_slots[0].x + ba.page2_slots[0].w < ba.page2_slots[1].x);
+  TEST_ASSERT_TRUE(ba.page2_slots[1].x + ba.page2_slots[1].w <= 144);
+  int ba_c_left = ba.page2_slots[0].x;
+  int ba_c_right = 144 - (ba.page2_slots[1].x + ba.page2_slots[1].w);
+  TEST_ASSERT_INT_WITHIN(1, ba_c_left, ba_c_right);
+
+  // Hairline layout keeps Page 2 2 slots centered and non-overlapping on Basalt
+  FaceGeometry ba_h = compute_face_geometry(144, 168, 168, false, LAYOUT_HAIRLINE);
+  TEST_ASSERT_EQUAL_INT(ba_h.slots[0].w, ba_h.page2_slots[0].w);
+  TEST_ASSERT_EQUAL_INT(ba_h.page2_slots[0].x + ba_h.page2_slots[0].w, ba_h.page2_slots[1].x);
+  TEST_ASSERT_TRUE(ba_h.page2_slots[1].x + ba_h.page2_slots[1].w <= 144);
+  int ba_h_left = ba_h.page2_slots[0].x;
+  int ba_h_right = 144 - (ba_h.page2_slots[1].x + ba_h.page2_slots[1].w);
+  TEST_ASSERT_INT_WITHIN(1, ba_h_left, ba_h_right);
 
   // Quick View collapses bottom band cleanly
   FaceGeometry qv = compute_face_geometry(200, 228, 150, false, LAYOUT_BENTO);
@@ -235,7 +274,7 @@ void test_resolve_slot_display_plugin_and_fallback(void) {
   TEST_ASSERT_EQUAL_UINT8(SLOT_WEEK, out.builtin_mode);
   TEST_ASSERT_EQUAL_UINT8(ICON_CALENDAR, out.icon_id);
 
-  // Page 2 (slots 3..5) offline auto fallbacks with state-aware icons
+  // Page 2 (slots 3..4) offline auto fallbacks with state-aware icons
   resolve_slot_display(3, SLOT_AUTO_PLUGIN, NULL, 2500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_STRING("BPM", out.label);
   TEST_ASSERT_EQUAL_STRING("68", out.value);
@@ -253,12 +292,6 @@ void test_resolve_slot_display_plugin_and_fallback(void) {
 
   resolve_slot_display(4, SLOT_BT, NULL, 2500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_UINT8(ICON_BT_ON, out.icon_id);
-
-  resolve_slot_display(5, SLOT_AUTO_PLUGIN, NULL, 2500, 92, false, 6800, 68, 52, true, &out);
-  TEST_ASSERT_EQUAL_STRING("BAT", out.label);
-  TEST_ASSERT_EQUAL_STRING("92%", out.value);
-  TEST_ASSERT_EQUAL_UINT8(SLOT_WATCH_BAT, out.builtin_mode);
-  TEST_ASSERT_EQUAL_UINT8(ICON_BAT, out.icon_id);
 
   // Page 2 fresh plugin data overrides fallback
   resolve_slot_display(3, SLOT_AUTO_PLUGIN, &wx, 1500, 92, false, 6800, 68, 52, true, &out);

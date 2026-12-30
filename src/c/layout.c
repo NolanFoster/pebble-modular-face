@@ -175,6 +175,17 @@ FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayo
                              (int16_t)slot_h };
   }
 
+  // Page 2: 2 centered slots matching slot_w and slot_h
+  int gap2 = (layout == LAYOUT_HAIRLINE) ? 0 : (is_round ? (w >= 240 ? 10 : 8) : (compact ? 6 : 8));
+  int total_w2 = slot_w * PAGE2_SLOT_COUNT + gap2;
+  int start_x2 = (w - total_w2) / 2;
+  for (int i = 0; i < PAGE2_SLOT_COUNT; i++) {
+    g.page2_slots[i] = (FaceRect){ (int16_t)(start_x2 + i * (slot_w + gap2)),
+                                   (int16_t)slot_y,
+                                   (int16_t)slot_w,
+                                   (int16_t)slot_h };
+  }
+
   // Middle third hero time band spans cleanly between date bottom and top of slots
   int top_of_slots = slot_y;
   if (is_round && layout != LAYOUT_HAIRLINE) {

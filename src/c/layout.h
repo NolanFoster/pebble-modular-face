@@ -57,8 +57,9 @@ typedef enum {
 } SlotMode;
 #define SLOT_MODE_MAX SLOT_BT
 
-#define SLOT_COUNT      6
-#define SLOTS_PER_PAGE  3
+#define SLOT_COUNT        5
+#define PAGE1_SLOT_COUNT  3
+#define PAGE2_SLOT_COUNT  2
 
 #define PAGE_SLOTS_1    0
 #define PAGE_SLOTS_2    1
@@ -153,7 +154,8 @@ typedef struct {
   int16_t  time_y;
   int16_t  time_h;
   int16_t  rule_y;
-  FaceRect slots[3];
+  FaceRect slots[PAGE1_SLOT_COUNT];
+  FaceRect page2_slots[PAGE2_SLOT_COUNT];
 } FaceGeometry;
 
 typedef struct {

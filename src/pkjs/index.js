@@ -6,8 +6,8 @@
 // handles 4-bpp palettized icon/image bitmaps, and falls back gracefully to
 // built-in watch sources.
 
-var SLOT_COUNT = 6;
-var SLOTS_PER_PAGE = 3;
+var SLOT_COUNT = 5;
+var PAGE1_SLOTS = 3;
 
 function defaultSlot() {
   return { mode: 0, style: 0, category: '', item: '', property: '', index: 0, label: '' };
@@ -26,7 +26,7 @@ var DEFAULT_CONFIG = {
   triggerSens: 1, // 0=Light, 1=Medium, 2=Firm
   slots: [
     defaultSlot(), defaultSlot(), defaultSlot(),
-    defaultSlot(), defaultSlot(), defaultSlot()
+    defaultSlot(), defaultSlot()
   ]
 };
 
@@ -173,7 +173,7 @@ var activeSubs = [];
 var msgQueue = [];
 var msgSending = false;
 var iconSize = 32;
-var sentPixels = ['', '', '', '', '', ''];
+var sentPixels = ['', '', '', '', ''];
 
 function getConfig() {
   try {
@@ -660,10 +660,10 @@ function subscribeSlotSource(idx, category, item, property, customLabel, instanc
 
 function startSubscriptions() {
   clearSubscriptions();
-  sentPixels = ['', '', '', '', '', ''];
+  sentPixels = ['', '', '', '', ''];
   if (typeof Pebble === 'undefined' || typeof Pebble.subscribeToSource !== 'function') return;
   var cfg = getConfig();
-  var activeCount = (cfg.pageTrigger === 4) ? SLOTS_PER_PAGE : SLOT_COUNT;
+  var activeCount = (cfg.pageTrigger === 4) ? PAGE1_SLOTS : SLOT_COUNT;
   var needsAutoPrefs = false;
 
   for (var idx = 0; idx < activeCount; idx++) {
@@ -794,11 +794,10 @@ function buildConfigHtml(cfg, plugins) {
     slotCard(0, 'Left Slot') +
     slotCard(1, 'Center Slot') +
     slotCard(2, 'Right Slot') +
-    '<div class="sec" id="p2head">Page 2 (Extra Complications)</div>' +
+    '<div class="sec" id="p2head">Page 2 (2 Centered Complications)</div>' +
     '<div id="p2wrap">' +
     slotCard(3, 'Left Slot') +
-    slotCard(4, 'Center Slot') +
-    slotCard(5, 'Right Slot') +
+    slotCard(4, 'Right Slot') +
     '</div>' +
     '<p class="note">' + pluginOpts.length + ' plugin source' + (pluginOpts.length === 1 ? '' : 's') +
     ' discovered on your phone. Auto mode falls back to Watch Battery, Steps, Week #, HR, and BT when offline.</p>' +
@@ -873,7 +872,7 @@ if (typeof Pebble !== 'undefined' && Pebble.addEventListener) {
     var sz = e && e.payload && e.payload.ICON_SIZE;
     if (typeof sz === 'number' && sz > 0 && sz !== iconSize) {
       iconSize = sz;
-      sentPixels = ['', '', '', '', '', ''];
+      sentPixels = ['', '', '', '', ''];
       startSubscriptions();
     }
   });

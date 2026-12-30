@@ -25,10 +25,10 @@ describe('Modular Bento PKJS', function () {
     expect(cfg.flickMode).toBe(0);
     expect(cfg.pageTrigger).toBe(0);
     expect(cfg.triggerSens).toBe(1);
-    expect(cfg.slots).toHaveLength(6);
+    expect(cfg.slots).toHaveLength(5);
     expect(cfg.slots[0].mode).toBe(0);
     expect(cfg.slots[0].style).toBe(0);
-    expect(cfg.slots[5].mode).toBe(0);
+    expect(cfg.slots[4].mode).toBe(0);
 
     var legacy = {
       theme: 1,
@@ -47,11 +47,11 @@ describe('Modular Bento PKJS', function () {
     expect(cfg2.flickMode).toBe(2);
     expect(cfg2.pageTrigger).toBe(4);
     expect(cfg2.triggerSens).toBe(1);
-    expect(cfg2.slots).toHaveLength(6);
+    expect(cfg2.slots).toHaveLength(5);
     expect(cfg2.slots[0].mode).toBe(1);
     expect(cfg2.slots[2].mode).toBe(4);
     expect(cfg2.slots[3].mode).toBe(0);
-    expect(cfg2.slots[5].style).toBe(0);
+    expect(cfg2.slots[4].style).toBe(0);
   });
 
   test('extractPluginShape handles numericValue, shortText, full longText, timestamp, boolean, and icon/image bitmaps', function () {
@@ -172,7 +172,9 @@ describe('Modular Bento PKJS', function () {
     expect(html).toContain('Medium (Default)');
     expect(html).toContain('Firm');
     expect(html).toContain('Page 1 (Default)');
-    expect(html).toContain('Page 2 (Extra Complications)');
+    expect(html).toContain('Page 2 (2 Centered Complications)');
+    expect(html).toContain('id="slot4"');
+    expect(html).not.toContain('id="slot5"');
     expect(html).toContain('Weather · Temperature [num, text]');
     expect(html).toContain('Weather · Condition [icon, text]');
     expect(html).toContain('Icon / Image');
