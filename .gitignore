@@ -1,0 +1,8 @@
+node_modules/
+build/
+build-test/
+*.pbw
+.DS_Store
+__pycache__/
+*.pyc
+package-lock.json

@@ -1,0 +1,94 @@
+{
+  "name": "pebble-modular-face",
+  "author": "Nolan Foster <nolanfoster@gmail.com>",
+  "version": "1.0.0",
+  "keywords": ["pebble-watchface", "complications", "plugins"],
+  "private": true,
+  "scripts": {
+    "test": "jest",
+    "test:js": "jest",
+    "test:c": "make test-c",
+    "test:all": "npm run test:js && npm run test:c"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "jest": "^29.7.0"
+  },
+  "pebble": {
+    "displayName": "Modular Bento",
+    "uuid": "402015f7-85e6-4949-adcc-dc9b3acef6fb",
+    "sdkVersion": "3",
+    "manifestVersion": 2,
+    "enableMultiJS": true,
+    "capabilities": ["configurable"],
+    "targetPlatforms": ["basalt", "chalk", "diorite", "emery", "flint", "gabbro"],
+    "watchapp": {
+      "watchface": true
+    },
+    "messageKeys": [
+      "THEME",
+      "LAYOUT",
+      "DATE_FMT",
+      "SLOT0_MODE",
+      "SLOT1_MODE",
+      "SLOT2_MODE",
+      "SLOT0_LABEL",
+      "SLOT0_VALUE",
+      "SLOT0_PCT",
+      "SLOT0_EXPIRES",
+      "SLOT1_LABEL",
+      "SLOT1_VALUE",
+      "SLOT1_PCT",
+      "SLOT1_EXPIRES",
+      "SLOT2_LABEL",
+      "SLOT2_VALUE",
+      "SLOT2_PCT",
+      "SLOT2_EXPIRES"
+    ],
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        },
+        {
+          "type": "font",
+          "name": "FONT_TIME_88",
+          "file": "fonts/Antonio-Regular.ttf",
+          "characterRegex": "[0-9:]",
+          "compatibility": "2.7",
+          "targetPlatforms": ["emery"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_TIME_104",
+          "file": "fonts/Antonio-Regular.ttf",
+          "characterRegex": "[0-9:]",
+          "compatibility": "2.7",
+          "targetPlatforms": ["gabbro"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_TIME_64",
+          "file": "fonts/Antonio-Regular.ttf",
+          "characterRegex": "[0-9:]",
+          "compatibility": "2.7",
+          "targetPlatforms": ["basalt", "diorite", "flint"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_TIME_68",
+          "file": "fonts/Antonio-Regular.ttf",
+          "characterRegex": "[0-9:]",
+          "compatibility": "2.7",
+          "targetPlatforms": ["chalk"]
+        }
+      ]
+    }
+  }
+}
