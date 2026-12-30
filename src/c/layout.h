@@ -1,4 +1,4 @@
-// Pure host-testable layout & complication slot resolution for Modular Bento.
+// Pure host-testable layout & complication slot resolution for Simple Modular.
 // Deliberately does NOT include <pebble.h> so it runs under Unity on the host.
 
 #ifndef LAYOUT_H

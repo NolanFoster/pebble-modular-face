@@ -11,7 +11,7 @@ function load(storage, extraPebble) {
   return require(INDEX);
 }
 
-describe('Modular Bento PKJS', function () {
+describe('Simple Modular PKJS', function () {
   test('getConfig defaults to soft tap trigger + medium sensitivity and migrates legacy flickMode 2 -> Off', function () {
     var m = load({});
     var cfg = m.getConfig();

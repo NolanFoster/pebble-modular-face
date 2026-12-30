@@ -1,4 +1,4 @@
-# Modular Bento — Pebble Watchface
+# Simple Modular — Pebble Watchface
 
 An Apple-Watch-inspired modular watchface for Pebble built with **extra-tall Antonio** typography and **PebbleOS Manifest v2 Plugins & Complications**.
 

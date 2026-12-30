@@ -18,7 +18,7 @@
     "jest": "^29.7.0"
   },
   "pebble": {
-    "displayName": "Modular Bento",
+    "displayName": "Simple Modular",
     "uuid": "402015f7-85e6-4949-adcc-dc9b3acef6fb",
     "sdkVersion": "3",
     "manifestVersion": 2,

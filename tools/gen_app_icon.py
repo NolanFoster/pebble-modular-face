@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate crisp launcher & store icons for Modular Bento watchface.
+"""Generate crisp launcher & store icons for Simple Modular watchface.
 
 Outputs:
   resources/images/menu_icon.png   25x25   crisp bento grid mark with dark halo

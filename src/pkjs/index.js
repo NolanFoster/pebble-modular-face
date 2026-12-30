@@ -1,4 +1,4 @@
-// PebbleKit JS for Modular Bento (Manifest v2 Plugins & Complications).
+// PebbleKit JS for Simple Modular (Manifest v2 Plugins & Complications).
 // Discovers installed Pebble plugins via Pebble.enumeratePlugins() using the
 // official PebbleOS 2.0 array schema, supports automatic binding via
 // preferences/complications and explicit per-slot plugin property subscriptions
@@ -765,7 +765,7 @@ function buildConfigHtml(cfg, plugins) {
     '.sw-val{color:#cbd5e1;font-weight:600;text-transform:none;letter-spacing:0}' +
     '.save{margin-top:24px;width:100%;padding:14px;border:none;border-radius:13px;background:#38bdf8;color:#03121a;font-size:16px;font-weight:800;cursor:pointer}' +
     '</style></head><body><div class="wrap">' +
-    '<h1>Modular Bento</h1>' +
+    '<h1>Simple Modular</h1>' +
     '<p class="sub">Extra-tall Antonio + Manifest v2 Plugin Complications</p>' +
     '<label>Page Switching Trigger</label>' +
     '<select id="pagetrigger">' +
