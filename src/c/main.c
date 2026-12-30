@@ -4,7 +4,7 @@
 #define PERSIST_KEY_CFG    1
 #define PERSIST_KEY_PAGE0  2
 #define PERSIST_KEY_PAGE1  3
-#define PERSIST_VERSION    4
+#define PERSIST_VERSION    5
 #define ICON_SIZE_MAX      48
 #define FLICK_RETURN_MS    10000
 
@@ -50,7 +50,8 @@ static uint8_t   s_slot_styles[SLOT_COUNT] = {
 };
 static SlotData  s_plugin_slots[SLOT_COUNT];
 
-static int       s_battery      = 0;
+static int       s_battery          = 0;
+static bool      s_battery_charging = false;
 static bool      s_bt_connected = true;
 static int       s_steps        = -1;
 static int       s_hr           = -1;
@@ -289,25 +290,152 @@ static void draw_slot_bitmap(GContext *ctx, GRect box, GBitmap *bmp, uint8_t mon
   graphics_context_set_compositing_mode(ctx, GCompOpAssign);
 }
 
-static void draw_builtin_icon(GContext *ctx, int cx, int cy, SlotMode mode, GColor col) {
+static GColor slot_icon_color(SlotIcon icon, int8_t pct,
+                              const ThemePalette *pal, GColor default_accent) {
+#if defined(PBL_COLOR)
+  bool light_bg = gcolor_equal(pal->bg, GColorWhite);
+  switch (icon) {
+    case ICON_BAT:
+      if (pct >= 0 && pct <= 20) return light_bg ? GColorRed : GColorFolly;
+      return default_accent;
+    case ICON_BAT_CHARGING:
+    case ICON_TREND_UP:
+      return light_bg ? GColorIslamicGreen : GColorMalachite;
+    case ICON_TREND_DOWN:
+      return light_bg ? GColorRed : GColorFolly;
+    case ICON_UNLOCKED:
+    case ICON_WX_SUN:
+      return light_bg ? GColorWindsorTan : GColorChromeYellow;
+    case ICON_WX_RAIN:
+    case ICON_WX_STORM:
+      return light_bg ? GColorCobaltBlue : GColorPictonBlue;
+    case ICON_BT_OFF:
+    case ICON_STATE_OFF:
+    case ICON_HR_IDLE:
+      return pal->dim;
+    default:
+      return default_accent;
+  }
+#else
+  (void)icon;
+  (void)pct;
+  (void)pal;
+  return default_accent;
+#endif
+}
+
+static void draw_slot_icon(GContext *ctx, int cx, int cy, SlotIcon icon,
+                           int8_t pct, GColor col, GColor bg) {
   graphics_context_set_stroke_color(ctx, col);
   graphics_context_set_fill_color(ctx, col);
   graphics_context_set_stroke_width(ctx, 1);
-  switch (mode) {
-    case SLOT_WATCH_BAT:
-      // Horizontal battery body + terminal + fill
-      graphics_draw_rect(ctx, GRect(cx - 6, cy - 3, 11, 7));
-      graphics_fill_rect(ctx, GRect(cx + 5, cy - 1, 2, 3), 0, GCornerNone);
-      graphics_fill_rect(ctx, GRect(cx - 4, cy - 1, 5, 3), 0, GCornerNone);
+
+  switch (icon) {
+    case ICON_BAT: {
+      graphics_draw_rect(ctx, GRect(cx - 6, cy - 3, 12, 7));
+      graphics_fill_rect(ctx, GRect(cx + 6, cy - 1, 2, 3), 0, GCornerNone);
+      int fill_w = (pct < 0) ? 5 : ((pct * 8 + 50) / 100);
+      if (fill_w < 1 && pct > 0) fill_w = 1;
+      if (fill_w > 8) fill_w = 8;
+      if (fill_w > 0) {
+        graphics_fill_rect(ctx, GRect(cx - 4, cy - 1, fill_w, 3), 0, GCornerNone);
+      }
       break;
-    case SLOT_STEPS:
-      // Three ascending activity bars
-      graphics_fill_rect(ctx, GRect(cx - 5, cy + 1, 2, 3), 0, GCornerNone);
-      graphics_fill_rect(ctx, GRect(cx - 1, cy - 1, 2, 5), 0, GCornerNone);
-      graphics_fill_rect(ctx, GRect(cx + 3, cy - 4, 2, 8), 0, GCornerNone);
+    }
+    case ICON_BAT_CHARGING:
+      graphics_draw_rect(ctx, GRect(cx - 6, cy - 3, 12, 7));
+      graphics_fill_rect(ctx, GRect(cx + 6, cy - 1, 2, 3), 0, GCornerNone);
+      graphics_draw_line(ctx, GPoint(cx + 1, cy - 4), GPoint(cx - 2, cy));
+      graphics_draw_line(ctx, GPoint(cx - 2, cy), GPoint(cx + 1, cy));
+      graphics_draw_line(ctx, GPoint(cx + 1, cy), GPoint(cx - 1, cy + 4));
       break;
-    case SLOT_HR:
-      // Crisp geometric heart
+    case ICON_WX_SUN:
+      graphics_fill_circle(ctx, GPoint(cx, cy), 3);
+      graphics_draw_pixel(ctx, GPoint(cx, cy - 5));
+      graphics_draw_pixel(ctx, GPoint(cx, cy + 5));
+      graphics_draw_pixel(ctx, GPoint(cx - 5, cy));
+      graphics_draw_pixel(ctx, GPoint(cx + 5, cy));
+      graphics_draw_pixel(ctx, GPoint(cx - 4, cy - 4));
+      graphics_draw_pixel(ctx, GPoint(cx + 4, cy - 4));
+      graphics_draw_pixel(ctx, GPoint(cx - 4, cy + 4));
+      graphics_draw_pixel(ctx, GPoint(cx + 4, cy + 4));
+      break;
+    case ICON_WX_PARTLY:
+      // Sun peeking top-right with crisp background separation behind cloud
+      graphics_fill_circle(ctx, GPoint(cx + 3, cy - 2), 2);
+      graphics_draw_pixel(ctx, GPoint(cx + 3, cy - 5));
+      graphics_draw_pixel(ctx, GPoint(cx + 6, cy - 2));
+      graphics_draw_pixel(ctx, GPoint(cx + 5, cy - 4));
+      graphics_context_set_fill_color(ctx, bg);
+      graphics_fill_circle(ctx, GPoint(cx - 2, cy + 1), 3);
+      graphics_fill_circle(ctx, GPoint(cx + 1, cy + 1), 3);
+      graphics_context_set_fill_color(ctx, col);
+      graphics_fill_circle(ctx, GPoint(cx - 2, cy + 1), 2);
+      graphics_fill_circle(ctx, GPoint(cx + 1, cy + 1), 2);
+      graphics_fill_rect(ctx, GRect(cx - 4, cy + 1, 7, 3), 0, GCornerNone);
+      break;
+    case ICON_WX_CLOUD:
+      graphics_fill_circle(ctx, GPoint(cx - 2, cy), 3);
+      graphics_fill_circle(ctx, GPoint(cx + 2, cy + 1), 2);
+      graphics_fill_rect(ctx, GRect(cx - 5, cy + 1, 10, 3), 0, GCornerNone);
+      break;
+    case ICON_WX_RAIN:
+      graphics_fill_circle(ctx, GPoint(cx - 2, cy - 2), 2);
+      graphics_fill_circle(ctx, GPoint(cx + 2, cy - 2), 2);
+      graphics_fill_rect(ctx, GRect(cx - 4, cy - 2, 8, 3), 0, GCornerNone);
+      graphics_draw_line(ctx, GPoint(cx - 3, cy + 2), GPoint(cx - 4, cy + 4));
+      graphics_draw_line(ctx, GPoint(cx,     cy + 2), GPoint(cx - 1, cy + 4));
+      graphics_draw_line(ctx, GPoint(cx + 3, cy + 2), GPoint(cx + 2, cy + 4));
+      break;
+    case ICON_WX_SNOW:
+      graphics_draw_line(ctx, GPoint(cx, cy - 4), GPoint(cx, cy + 4));
+      graphics_draw_line(ctx, GPoint(cx - 4, cy), GPoint(cx + 4, cy));
+      graphics_draw_line(ctx, GPoint(cx - 3, cy - 3), GPoint(cx + 3, cy + 3));
+      graphics_draw_line(ctx, GPoint(cx - 3, cy + 3), GPoint(cx + 3, cy - 3));
+      break;
+    case ICON_WX_STORM:
+      graphics_fill_circle(ctx, GPoint(cx - 2, cy - 2), 2);
+      graphics_fill_circle(ctx, GPoint(cx + 2, cy - 2), 2);
+      graphics_fill_rect(ctx, GRect(cx - 4, cy - 2, 8, 3), 0, GCornerNone);
+      graphics_draw_line(ctx, GPoint(cx + 1, cy + 1), GPoint(cx - 2, cy + 3));
+      graphics_draw_line(ctx, GPoint(cx - 2, cy + 3), GPoint(cx + 1, cy + 3));
+      graphics_draw_line(ctx, GPoint(cx + 1, cy + 3), GPoint(cx - 1, cy + 5));
+      break;
+    case ICON_BT_ON:
+      graphics_draw_line(ctx, GPoint(cx, cy - 4), GPoint(cx, cy + 4));
+      graphics_draw_line(ctx, GPoint(cx, cy - 4), GPoint(cx + 3, cy - 2));
+      graphics_draw_line(ctx, GPoint(cx + 3, cy - 2), GPoint(cx - 3, cy + 2));
+      graphics_draw_line(ctx, GPoint(cx, cy + 4), GPoint(cx + 3, cy + 2));
+      graphics_draw_line(ctx, GPoint(cx + 3, cy + 2), GPoint(cx - 3, cy - 2));
+      break;
+    case ICON_BT_OFF:
+      graphics_draw_line(ctx, GPoint(cx, cy - 4), GPoint(cx, cy + 4));
+      graphics_draw_line(ctx, GPoint(cx, cy - 4), GPoint(cx + 3, cy - 2));
+      graphics_draw_line(ctx, GPoint(cx + 3, cy - 2), GPoint(cx - 1, cy + 1));
+      graphics_draw_line(ctx, GPoint(cx, cy + 4), GPoint(cx + 3, cy + 2));
+      graphics_draw_line(ctx, GPoint(cx - 5, cy - 4), GPoint(cx + 5, cy + 4));
+      break;
+    case ICON_LOCKED:
+      graphics_fill_rect(ctx, GRect(cx - 4, cy - 1, 9, 6), 1, GCornersAll);
+      graphics_draw_line(ctx, GPoint(cx - 2, cy - 1), GPoint(cx - 2, cy - 3));
+      graphics_draw_line(ctx, GPoint(cx + 2, cy - 1), GPoint(cx + 2, cy - 3));
+      graphics_draw_line(ctx, GPoint(cx - 2, cy - 4), GPoint(cx + 2, cy - 4));
+      break;
+    case ICON_UNLOCKED:
+      graphics_fill_rect(ctx, GRect(cx - 5, cy - 1, 9, 6), 1, GCornersAll);
+      graphics_draw_line(ctx, GPoint(cx + 1, cy - 1), GPoint(cx + 1, cy - 3));
+      graphics_draw_line(ctx, GPoint(cx + 1, cy - 4), GPoint(cx + 4, cy - 4));
+      graphics_draw_line(ctx, GPoint(cx + 4, cy - 4), GPoint(cx + 4, cy - 2));
+      break;
+    case ICON_STEPS:
+      if (pct >= 1 || pct < 0) graphics_fill_rect(ctx, GRect(cx - 5, cy + 1, 3, 3), 0, GCornerNone);
+      else graphics_draw_rect(ctx, GRect(cx - 5, cy + 1, 3, 3));
+      if (pct >= 34 || pct < 0) graphics_fill_rect(ctx, GRect(cx - 1, cy - 2, 3, 6), 0, GCornerNone);
+      else graphics_draw_rect(ctx, GRect(cx - 1, cy - 2, 3, 6));
+      if (pct >= 67) graphics_fill_rect(ctx, GRect(cx + 3, cy - 5, 3, 9), 0, GCornerNone);
+      else graphics_draw_rect(ctx, GRect(cx + 3, cy - 5, 3, 9));
+      break;
+    case ICON_HR_ACTIVE:
       graphics_fill_circle(ctx, GPoint(cx - 2, cy - 1), 2);
       graphics_fill_circle(ctx, GPoint(cx + 2, cy - 1), 2);
       graphics_draw_line(ctx, GPoint(cx - 4, cy), GPoint(cx, cy + 4));
@@ -316,20 +444,48 @@ static void draw_builtin_icon(GContext *ctx, int cx, int cy, SlotMode mode, GCol
       graphics_draw_line(ctx, GPoint(cx - 2, cy + 1), GPoint(cx + 2, cy + 1));
       graphics_draw_line(ctx, GPoint(cx - 1, cy + 2), GPoint(cx + 1, cy + 2));
       break;
-    case SLOT_WEEK:
-      // Mini calendar card
+    case ICON_HR_IDLE:
+      graphics_draw_circle(ctx, GPoint(cx - 2, cy - 1), 2);
+      graphics_draw_circle(ctx, GPoint(cx + 2, cy - 1), 2);
+      graphics_draw_line(ctx, GPoint(cx - 4, cy), GPoint(cx, cy + 4));
+      graphics_draw_line(ctx, GPoint(cx + 4, cy), GPoint(cx, cy + 4));
+      break;
+    case ICON_CALENDAR:
       graphics_draw_rect(ctx, GRect(cx - 5, cy - 4, 10, 9));
       graphics_fill_rect(ctx, GRect(cx - 5, cy - 4, 10, 3), 0, GCornerNone);
       graphics_fill_rect(ctx, GRect(cx - 3, cy + 1, 2, 2), 0, GCornerNone);
       graphics_fill_rect(ctx, GRect(cx + 1, cy + 1, 2, 2), 0, GCornerNone);
       break;
-    case SLOT_BT:
-      // Crisp Bluetooth rune
-      graphics_draw_line(ctx, GPoint(cx, cy - 4), GPoint(cx, cy + 4));
-      graphics_draw_line(ctx, GPoint(cx, cy - 4), GPoint(cx + 3, cy - 2));
-      graphics_draw_line(ctx, GPoint(cx + 3, cy - 2), GPoint(cx - 3, cy + 2));
-      graphics_draw_line(ctx, GPoint(cx, cy + 4), GPoint(cx + 3, cy + 2));
-      graphics_draw_line(ctx, GPoint(cx + 3, cy + 2), GPoint(cx - 3, cy - 2));
+    case ICON_STATE_ON:
+      graphics_fill_circle(ctx, GPoint(cx, cy), 4);
+      graphics_context_set_stroke_color(ctx, bg);
+      graphics_draw_line(ctx, GPoint(cx - 2, cy), GPoint(cx - 1, cy + 2));
+      graphics_draw_line(ctx, GPoint(cx - 1, cy + 2), GPoint(cx + 2, cy - 2));
+      break;
+    case ICON_STATE_OFF:
+      graphics_draw_circle(ctx, GPoint(cx, cy), 4);
+      break;
+    case ICON_MUSIC_PLAY:
+      for (int i = 0; i <= 3; i++) {
+        graphics_draw_line(ctx, GPoint(cx - 3 + i * 2, cy - 3 + i), GPoint(cx - 3 + i * 2, cy + 3 - i));
+        if (i < 3) {
+          graphics_draw_line(ctx, GPoint(cx - 2 + i * 2, cy - 3 + i), GPoint(cx - 2 + i * 2, cy + 3 - i));
+        }
+      }
+      break;
+    case ICON_MUSIC_PAUSE:
+      graphics_fill_rect(ctx, GRect(cx - 3, cy - 3, 2, 7), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(cx + 1, cy - 3, 2, 7), 0, GCornerNone);
+      break;
+    case ICON_TREND_UP:
+      graphics_draw_line(ctx, GPoint(cx, cy - 3), GPoint(cx, cy + 3));
+      graphics_draw_line(ctx, GPoint(cx, cy - 3), GPoint(cx - 3, cy));
+      graphics_draw_line(ctx, GPoint(cx, cy - 3), GPoint(cx + 3, cy));
+      break;
+    case ICON_TREND_DOWN:
+      graphics_draw_line(ctx, GPoint(cx, cy - 3), GPoint(cx, cy + 3));
+      graphics_draw_line(ctx, GPoint(cx, cy + 3), GPoint(cx - 3, cy));
+      graphics_draw_line(ctx, GPoint(cx, cy + 3), GPoint(cx + 3, cy));
       break;
     default:
       graphics_fill_circle(ctx, GPoint(cx, cy), 2);
@@ -393,10 +549,16 @@ static void draw_slot_bento(GContext *ctx, int idx, FaceRect r, const SlotData *
   graphics_draw_round_rect(ctx, box, rad);
 #endif
 
-  // Header band: crisp built-in icon when Icon style is active on a built-in slot, else micro-label
-  if (sd->builtin_mode != 0 && style == SLOT_STYLE_ICON) {
-    draw_builtin_icon(ctx, r.x + r.w / 2, r.y + (compact ? 7 : 9),
-                      (SlotMode)sd->builtin_mode, accent);
+  // Header band: state-aware vector icon in Auto/Icon styles, else micro-label
+  bool show_header_icon = (sd->icon_id != ICON_NONE && style != SLOT_STYLE_TEXT && !sd->is_image);
+  GColor state_col = show_header_icon
+    ? slot_icon_color((SlotIcon)sd->icon_id, sd->pct, pal, accent)
+    : accent;
+  GColor tile_bg = PBL_IF_COLOR_ELSE(pal->pill, pal->bg);
+
+  if (show_header_icon) {
+    draw_slot_icon(ctx, r.x + r.w / 2, r.y + (compact ? 8 : 9),
+                   (SlotIcon)sd->icon_id, sd->pct, state_col, tile_bg);
   } else {
     graphics_context_set_text_color(ctx, accent);
     GFont f_lbl = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
@@ -424,7 +586,7 @@ static void draw_slot_bento(GContext *ctx, int idx, FaceRect r, const SlotData *
       int fill_w = (bar_w * pct) / 100;
       if (fill_w < 2 && pct > 0) fill_w = 2;
       if (fill_w > 0) {
-        graphics_context_set_fill_color(ctx, accent);
+        graphics_context_set_fill_color(ctx, state_col);
         graphics_fill_rect(ctx, GRect(r.x + pad, bar_y, fill_w, bar_h), 1, GCornersAll);
       }
     }
@@ -452,6 +614,11 @@ static void draw_slot_circular(GContext *ctx, int idx, FaceRect r, const SlotDat
   int32_t start = DEG_TO_TRIGANGLE(225);
   int32_t sweep = DEG_TO_TRIGANGLE(270);
 
+  bool show_header_icon = (sd->icon_id != ICON_NONE && style != SLOT_STYLE_TEXT && !sd->is_image);
+  GColor state_col = show_header_icon
+    ? slot_icon_color((SlotIcon)sd->icon_id, sd->pct, pal, accent)
+    : accent;
+
   if (sd->pct >= 0 && !sd->is_image) {
 #if defined(PBL_COLOR)
     graphics_context_set_fill_color(ctx, pal->track);
@@ -461,7 +628,7 @@ static void draw_slot_circular(GContext *ctx, int idx, FaceRect r, const SlotDat
     graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, 1, start, start + sweep);
 #endif
     int32_t end = start + (sweep * sd->pct) / 100;
-    graphics_context_set_fill_color(ctx, accent);
+    graphics_context_set_fill_color(ctx, state_col);
     graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, thick, start, end);
   } else {
     graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(pal->pill_border, pal->fg));
@@ -476,9 +643,9 @@ static void draw_slot_circular(GContext *ctx, int idx, FaceRect r, const SlotDat
     draw_adaptive_value(ctx, inner, sd->value, pal->fg, true);
   }
 
-  if (sd->builtin_mode != 0 && style == SLOT_STYLE_ICON) {
-    draw_builtin_icon(ctx, r.x + diam / 2, r.y + diam + 6,
-                      (SlotMode)sd->builtin_mode, accent);
+  if (show_header_icon) {
+    draw_slot_icon(ctx, r.x + diam / 2, r.y + diam + 6,
+                   (SlotIcon)sd->icon_id, sd->pct, state_col, pal->bg);
   } else {
     graphics_context_set_text_color(ctx, accent);
     GFont f_lbl = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
@@ -494,8 +661,11 @@ static void draw_slot_hairline(GContext *ctx, int slot_idx, int col, FaceRect r,
     graphics_context_set_fill_color(ctx, pal->rule);
     graphics_fill_rect(ctx, GRect(r.x, r.y + 4, 1, r.h - 10), 0, GCornerNone);
   }
-  if (sd->builtin_mode != 0 && style == SLOT_STYLE_ICON) {
-    draw_builtin_icon(ctx, r.x + r.w / 2, r.y + 8, (SlotMode)sd->builtin_mode, accent);
+  bool show_header_icon = (sd->icon_id != ICON_NONE && style != SLOT_STYLE_TEXT && !sd->is_image);
+  if (show_header_icon) {
+    GColor state_col = slot_icon_color((SlotIcon)sd->icon_id, sd->pct, pal, accent);
+    draw_slot_icon(ctx, r.x + r.w / 2, r.y + 8,
+                   (SlotIcon)sd->icon_id, sd->pct, state_col, pal->bg);
   } else {
     graphics_context_set_text_color(ctx, accent);
     GFont f_lbl = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
@@ -764,7 +934,7 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     int slot_idx = slot_page * SLOTS_PER_PAGE + i;
     SlotData sd;
     resolve_slot_display(slot_idx, (SlotMode)s_slot_modes[slot_idx], &s_plugin_slots[slot_idx],
-                         now_epoch, s_battery, s_steps, s_hr, week_num,
+                         now_epoch, s_battery, s_battery_charging, s_steps, s_hr, week_num,
                          s_bt_connected, &sd);
     if (s_layout == LAYOUT_BENTO) {
       draw_slot_bento(ctx, slot_idx, geo.slots[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
@@ -867,6 +1037,7 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
 
 static void battery_handler(BatteryChargeState st) {
   s_battery = st.charge_percent;
+  s_battery_charging = st.is_charging;
   if (s_canvas) layer_mark_dirty(s_canvas);
 }
 
@@ -881,7 +1052,8 @@ static void unobstructed_change(AnimationProgress progress, void *ctx) {
 
 static void read_slot_tuple(DictionaryIterator *it, int idx,
                             uint32_t k_lbl, uint32_t k_val,
-                            uint32_t k_pct, uint32_t k_exp, bool *dirty) {
+                            uint32_t k_pct, uint32_t k_exp,
+                            uint32_t k_icon, bool *dirty) {
   Tuple *t;
   if ((t = dict_find(it, k_lbl))) {
     strncpy(s_plugin_slots[idx].label, t->value->cstring, sizeof(s_plugin_slots[idx].label) - 1);
@@ -902,6 +1074,10 @@ static void read_slot_tuple(DictionaryIterator *it, int idx,
   }
   if ((t = dict_find(it, k_exp))) {
     s_plugin_slots[idx].expires_at = (int32_t)t->value->int32;
+    *dirty = true;
+  }
+  if ((t = dict_find(it, k_icon))) {
+    s_plugin_slots[idx].icon_id = clamp_enum(t->value->int32, SLOT_ICON_MAX, ICON_NONE);
     *dirty = true;
   }
 }
@@ -950,7 +1126,8 @@ static void inbox_received(DictionaryIterator *it, void *ctx) {
     int idx = (int)slot_idx_t->value->int32;
     if (idx >= 0 && idx < SLOT_COUNT) {
       read_slot_tuple(it, idx, MESSAGE_KEY_SLOT_LABEL, MESSAGE_KEY_SLOT_VALUE,
-                      MESSAGE_KEY_SLOT_PCT, MESSAGE_KEY_SLOT_EXPIRES, &dirty);
+                      MESSAGE_KEY_SLOT_PCT, MESSAGE_KEY_SLOT_EXPIRES,
+                      MESSAGE_KEY_SLOT_ICON, &dirty);
     }
   }
 
@@ -1042,7 +1219,9 @@ static void init(void) {
   load_state();
   time_t now = time(NULL);
   s_now = *localtime(&now);
-  s_battery = battery_state_service_peek().charge_percent;
+  BatteryChargeState bst = battery_state_service_peek();
+  s_battery = bst.charge_percent;
+  s_battery_charging = bst.is_charging;
   s_bt_connected = connection_service_peek_pebble_app_connection();
   refresh_health();
 

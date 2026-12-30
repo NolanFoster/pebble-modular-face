@@ -81,12 +81,40 @@ typedef enum {
 } SlotStyle;
 #define SLOT_STYLE_MAX SLOT_STYLE_TEXT
 
+typedef enum {
+  ICON_NONE         = 0,
+  ICON_BAT          = 1,
+  ICON_BAT_CHARGING = 2,
+  ICON_WX_SUN       = 3,
+  ICON_WX_PARTLY    = 4,
+  ICON_WX_CLOUD     = 5,
+  ICON_WX_RAIN      = 6,
+  ICON_WX_SNOW      = 7,
+  ICON_WX_STORM     = 8,
+  ICON_BT_ON        = 9,
+  ICON_BT_OFF       = 10,
+  ICON_LOCKED       = 11,
+  ICON_UNLOCKED     = 12,
+  ICON_STEPS        = 13,
+  ICON_HR_ACTIVE    = 14,
+  ICON_HR_IDLE      = 15,
+  ICON_CALENDAR     = 16,
+  ICON_STATE_ON     = 17,
+  ICON_STATE_OFF    = 18,
+  ICON_MUSIC_PLAY   = 19,
+  ICON_MUSIC_PAUSE  = 20,
+  ICON_TREND_UP     = 21,
+  ICON_TREND_DOWN   = 22,
+} SlotIcon;
+#define SLOT_ICON_MAX ICON_TREND_DOWN
+
 typedef struct {
   char    label[12];    // short tag or caption
   char    value[28];    // readable text (supports 2-line wrap up to ~24 chars)
   int8_t  pct;          // 0..100 for bar/ring fill, or -1 for text-only (no bar!)
   uint8_t is_image;     // 1 when plugin bitmap icon/image is active for this slot
   uint8_t builtin_mode; // active SlotMode (SLOT_WATCH_BAT..SLOT_BT) when showing built-in, else 0
+  uint8_t icon_id;      // SlotIcon state-aware vector icon id (fills existing padding byte)
   int32_t expires_at;   // unix epoch seconds, or 0 for no expiration
 } SlotData;
 
@@ -128,7 +156,8 @@ void fmt_date_string(int wday, int mon, int mday, int date_fmt, bool compact, ch
 void fmt_steps_short(int steps, char *out, size_t n);
 
 void resolve_slot_display(int slot_idx, SlotMode mode, const SlotData *plugin_data,
-                          int32_t now_epoch, int watch_bat, int steps, int hr,
-                          int week_num, bool bt_connected, SlotData *out);
+                          int32_t now_epoch, int watch_bat, bool watch_charging,
+                          int steps, int hr, int week_num, bool bt_connected,
+                          SlotData *out);
 
 #endif // LAYOUT_H

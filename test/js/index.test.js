@@ -293,7 +293,7 @@ describe('Modular Bento PKJS', function () {
       instances: [{ properties: { battery: { numericValue: { value: 84, unit: '%' }, shortText: { text: '84%' } } } }]
     });
     expect(sendMock).toHaveBeenCalledWith(
-      { SLOT_IDX: 0, SLOT_LABEL: 'EV', SLOT_VALUE: '84%', SLOT_PCT: 84, SLOT_EXPIRES: 1700000000 },
+      { SLOT_IDX: 0, SLOT_LABEL: 'EV', SLOT_VALUE: '84%', SLOT_PCT: 84, SLOT_EXPIRES: 1700000000, SLOT_ICON: m.ICONS.BAT },
       expect.any(Function),
       expect.any(Function)
     );
@@ -303,7 +303,7 @@ describe('Modular Bento PKJS', function () {
       instances: [{ properties: { range: { shortText: { text: '240 mi' } } } }]
     });
     expect(sendMock).toHaveBeenCalledWith(
-      { SLOT_IDX: 3, SLOT_LABEL: 'RNG', SLOT_VALUE: '240 mi', SLOT_PCT: -1, SLOT_EXPIRES: 1700000000 },
+      { SLOT_IDX: 3, SLOT_LABEL: 'RNG', SLOT_VALUE: '240 mi', SLOT_PCT: -1, SLOT_EXPIRES: 1700000000, SLOT_ICON: m.ICONS.NONE },
       expect.any(Function),
       expect.any(Function)
     );
@@ -322,5 +322,48 @@ describe('Modular Bento PKJS', function () {
     m.saveConfig(cfg);
     m.startSubscriptions();
     expect(subMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('inferSlotIcon selects state-aware icons for weather, battery, locks, music, finance, and booleans', function () {
+    var m = load({});
+    var I = m.ICONS;
+
+    // Weather condition inferred from sibling condition property on temperature slot
+    expect(m.inferSlotIcon('weather', 'location', 'temperature',
+      { properties: { condition: { shortText: { text: 'Heavy Rain' } } } }, '58°F', -1, null)).toBe(I.WX_RAIN);
+    expect(m.inferSlotIcon('weather', 'location', 'temperature',
+      { properties: { condition: { shortText: { text: 'Thunderstorm' } } } }, '64°F', -1, null)).toBe(I.WX_STORM);
+    expect(m.inferSlotIcon('weather', 'location', 'temperature',
+      { properties: { condition: { shortText: { text: 'Light Snow' } } } }, '28°F', -1, null)).toBe(I.WX_SNOW);
+    expect(m.inferSlotIcon('weather', 'location', 'temperature',
+      { properties: { condition: { shortText: { text: 'Partly Cloudy' } } } }, '70°F', -1, null)).toBe(I.WX_PARTLY);
+    expect(m.inferSlotIcon('weather', 'location', 'temperature',
+      { properties: { condition: { shortText: { text: 'Overcast' } } } }, '62°F', -1, null)).toBe(I.WX_CLOUD);
+    expect(m.inferSlotIcon('weather', 'location', 'temperature',
+      { properties: { condition: { shortText: { text: 'Clear' } } } }, '75°F', -1, null)).toBe(I.WX_SUN);
+
+    // Battery normal vs charging
+    expect(m.inferSlotIcon('phone', 'phone_state', 'battery_level',
+      { properties: { charging: { boolean: { value: false } } } }, '87%', 87, null)).toBe(I.BAT);
+    expect(m.inferSlotIcon('phone', 'phone_state', 'battery_level',
+      { properties: { charging: { boolean: { value: true } } } }, '87%', 87, null)).toBe(I.BAT_CHARGING);
+
+    // Locks
+    expect(m.inferSlotIcon('vehicle', 'car', 'locked', null, 'Locked', -1, { boolean: { value: true } })).toBe(I.LOCKED);
+    expect(m.inferSlotIcon('vehicle', 'car', 'locked', null, 'Unlocked', -1, { boolean: { value: false } })).toBe(I.UNLOCKED);
+
+    // Music play vs pause
+    expect(m.inferSlotIcon('music', 'track', 'title',
+      { properties: { playing: { boolean: { value: true } } } }, 'Song', -1, null)).toBe(I.MUSIC_PLAY);
+    expect(m.inferSlotIcon('music', 'track', 'title',
+      { properties: { playing: { boolean: { value: false } } } }, 'Song', -1, null)).toBe(I.MUSIC_PAUSE);
+
+    // Finance up vs down
+    expect(m.inferSlotIcon('finance', 'stock', 'day_change_percent', null, '+2.4%', -1, { numericValue: { value: 2.4 } })).toBe(I.TREND_UP);
+    expect(m.inferSlotIcon('finance', 'stock', 'day_change_percent', null, '-1.2%', -1, { numericValue: { value: -1.2 } })).toBe(I.TREND_DOWN);
+
+    // Generic boolean on/off
+    expect(m.inferSlotIcon('home', 'light', 'on', null, 'ON', 100, { boolean: { value: true } })).toBe(I.STATE_ON);
+    expect(m.inferSlotIcon('home', 'light', 'on', null, 'OFF', 0, { boolean: { value: false } })).toBe(I.STATE_OFF);
   });
 });

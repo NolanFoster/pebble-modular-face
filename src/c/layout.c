@@ -254,7 +254,7 @@ int compute_slot_icon_size(int w, int h, bool is_round, FaceLayout layout) {
 }
 
 static void copy_slot(SlotData *dst, const char *label, const char *val, int pct,
-                      uint8_t is_image, uint8_t builtin_mode) {
+                      uint8_t is_image, uint8_t builtin_mode, uint8_t icon_id) {
   snprintf(dst->label, sizeof(dst->label), "%s", label ? label : "");
   snprintf(dst->value, sizeof(dst->value), "%s", val ? val : "—");
   if (pct < 0) dst->pct = -1;
@@ -262,22 +262,25 @@ static void copy_slot(SlotData *dst, const char *label, const char *val, int pct
   else dst->pct = (int8_t)pct;
   dst->is_image = is_image;
   dst->builtin_mode = builtin_mode;
+  dst->icon_id = clamp_enum(icon_id, SLOT_ICON_MAX, ICON_NONE);
   dst->expires_at = 0;
 }
 
-static void fill_builtin(SlotMode mode, int watch_bat, int steps, int hr,
-                         int week_num, bool bt_connected, SlotData *out) {
+static void fill_builtin(SlotMode mode, int watch_bat, bool watch_charging,
+                         int steps, int hr, int week_num, bool bt_connected,
+                         SlotData *out) {
   char buf[16];
   switch (mode) {
     case SLOT_WATCH_BAT:
       snprintf(buf, sizeof(buf), "%d%%", watch_bat);
-      copy_slot(out, "BAT", buf, watch_bat, 0, (uint8_t)SLOT_WATCH_BAT);
+      copy_slot(out, "BAT", buf, watch_bat, 0, (uint8_t)SLOT_WATCH_BAT,
+                watch_charging ? (uint8_t)ICON_BAT_CHARGING : (uint8_t)ICON_BAT);
       break;
     case SLOT_STEPS: {
       fmt_steps_short(steps, buf, sizeof(buf));
       int pct = (steps >= 0) ? (steps * 100) / 10000 : -1;
       if (pct > 100) pct = 100;
-      copy_slot(out, "STP", buf, pct, 0, (uint8_t)SLOT_STEPS);
+      copy_slot(out, "STP", buf, pct, 0, (uint8_t)SLOT_STEPS, (uint8_t)ICON_STEPS);
       break;
     }
     case SLOT_HR:
@@ -286,27 +289,30 @@ static void fill_builtin(SlotMode mode, int watch_bat, int steps, int hr,
         int pct = ((hr - 40) * 100) / 100;
         if (pct < 5) pct = 5;
         if (pct > 100) pct = 100;
-        copy_slot(out, "BPM", buf, pct, 0, (uint8_t)SLOT_HR);
+        copy_slot(out, "BPM", buf, pct, 0, (uint8_t)SLOT_HR, (uint8_t)ICON_HR_ACTIVE);
       } else {
-        copy_slot(out, "BPM", "—", -1, 0, (uint8_t)SLOT_HR);
+        copy_slot(out, "BPM", "—", -1, 0, (uint8_t)SLOT_HR, (uint8_t)ICON_HR_IDLE);
       }
       break;
     case SLOT_WEEK:
       snprintf(buf, sizeof(buf), "W%02d", week_num);
-      copy_slot(out, "WK", buf, (week_num * 100) / 52, 0, (uint8_t)SLOT_WEEK);
+      copy_slot(out, "WK", buf, (week_num * 100) / 52, 0, (uint8_t)SLOT_WEEK, (uint8_t)ICON_CALENDAR);
       break;
     case SLOT_BT:
-      copy_slot(out, "BT", bt_connected ? "ON" : "OFF", bt_connected ? 100 : 0, 0, (uint8_t)SLOT_BT);
+      copy_slot(out, "BT", bt_connected ? "ON" : "OFF", bt_connected ? 100 : 0,
+                0, (uint8_t)SLOT_BT,
+                bt_connected ? (uint8_t)ICON_BT_ON : (uint8_t)ICON_BT_OFF);
       break;
     default:
-      copy_slot(out, "BAT", "—", -1, 0, (uint8_t)SLOT_WATCH_BAT);
+      copy_slot(out, "BAT", "—", -1, 0, (uint8_t)SLOT_WATCH_BAT, (uint8_t)ICON_BAT);
       break;
   }
 }
 
 void resolve_slot_display(int slot_idx, SlotMode mode, const SlotData *plugin_data,
-                          int32_t now_epoch, int watch_bat, int steps, int hr,
-                          int week_num, bool bt_connected, SlotData *out) {
+                          int32_t now_epoch, int watch_bat, bool watch_charging,
+                          int steps, int hr, int week_num, bool bt_connected,
+                          SlotData *out) {
   if (!out) return;
   if (mode == SLOT_AUTO_PLUGIN && plugin_data &&
       (plugin_data->value[0] != '\0' || plugin_data->is_image)) {
@@ -315,13 +321,14 @@ void resolve_slot_display(int slot_idx, SlotMode mode, const SlotData *plugin_da
                  (now_epoch <= plugin_data->expires_at);
     if (fresh) {
       copy_slot(out, plugin_data->label[0] ? plugin_data->label : "PLG",
-                plugin_data->value, plugin_data->pct, plugin_data->is_image, 0);
+                plugin_data->value, plugin_data->pct, plugin_data->is_image, 0,
+                plugin_data->icon_id);
       out->expires_at = plugin_data->expires_at;
       return;
     }
   }
   if (mode != SLOT_AUTO_PLUGIN) {
-    fill_builtin(mode, watch_bat, steps, hr, week_num, bt_connected, out);
+    fill_builtin(mode, watch_bat, watch_charging, steps, hr, week_num, bt_connected, out);
     return;
   }
   // Sensible zero-config defaults when no plugin data has arrived yet (or expired)
@@ -334,5 +341,5 @@ void resolve_slot_display(int slot_idx, SlotMode mode, const SlotData *plugin_da
     case 4:  fb = SLOT_BT;        break;
     default: fb = SLOT_WATCH_BAT; break;
   }
-  fill_builtin(fb, watch_bat, steps, hr, week_num, bt_connected, out);
+  fill_builtin(fb, watch_bat, watch_charging, steps, hr, week_num, bt_connected, out);
 }

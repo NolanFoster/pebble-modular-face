@@ -54,6 +54,7 @@
       "SLOT_VALUE",
       "SLOT_PCT",
       "SLOT_EXPIRES",
+      "SLOT_ICON",
       "IMG_SLOT",
       "IMG_WIDTH",
       "IMG_HEIGHT",

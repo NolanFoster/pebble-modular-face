@@ -41,6 +41,114 @@ var STYLE_LABELS = {
   2: 'Text / Value'
 };
 
+var ICONS = {
+  NONE: 0,
+  BAT: 1,
+  BAT_CHARGING: 2,
+  WX_SUN: 3,
+  WX_PARTLY: 4,
+  WX_CLOUD: 5,
+  WX_RAIN: 6,
+  WX_SNOW: 7,
+  WX_STORM: 8,
+  BT_ON: 9,
+  BT_OFF: 10,
+  LOCKED: 11,
+  UNLOCKED: 12,
+  STEPS: 13,
+  HR_ACTIVE: 14,
+  HR_IDLE: 15,
+  CALENDAR: 16,
+  STATE_ON: 17,
+  STATE_OFF: 18,
+  MUSIC_PLAY: 19,
+  MUSIC_PAUSE: 20,
+  TREND_UP: 21,
+  TREND_DOWN: 22
+};
+
+function propTextOf(p) {
+  if (!p || typeof p !== 'object') return '';
+  if (p.shortText && p.shortText.text != null) return String(p.shortText.text);
+  if (p.longText && p.longText.text != null) return String(p.longText.text);
+  return '';
+}
+
+function inferSlotIcon(category, item, propKey, instance, valueText, pct, propObj) {
+  var cat = String(category || '').toLowerCase();
+  var key = String(propKey || item || '').toLowerCase();
+  var val = String(valueText || '').toLowerCase();
+  var props = (instance && instance.properties) || {};
+
+  // Weather condition state icons (even when slot displays temperature)
+  if (cat === 'weather' || /temp|weather|cond/.test(key)) {
+    var cond = (propTextOf(props.condition) + ' ' + propTextOf(propObj) + ' ' + val).toLowerCase();
+    if (/storm|thunder|lightning|tstorm/.test(cond)) return ICONS.WX_STORM;
+    if (/snow|sleet|blizz|flurr|ice|hail/.test(cond)) return ICONS.WX_SNOW;
+    if (/rain|shower|drizz|precip|wet/.test(cond)) return ICONS.WX_RAIN;
+    if (/partly|mostly sunny|scattered|few cloud|broken/.test(cond)) return ICONS.WX_PARTLY;
+    if (/cloud|overcast|fog|mist|haze/.test(cond)) return ICONS.WX_CLOUD;
+    return ICONS.WX_SUN;
+  }
+
+  // Battery with charging detection
+  if (/batt|charge/.test(key)) {
+    var chObj = props.charging || props.is_charging || props.plugged || null;
+    if (chObj && chObj.boolean && chObj.boolean.value === true) return ICONS.BAT_CHARGING;
+    if (/charg/.test(val)) return ICONS.BAT_CHARGING;
+    return ICONS.BAT;
+  }
+
+  // Locks (e.g. Tesla / smart lock)
+  if (/lock|door|sentry/.test(key)) {
+    if (propObj && propObj.boolean && propObj.boolean.value === false) return ICONS.UNLOCKED;
+    if (/unlock|open|off|disarm/.test(val)) return ICONS.UNLOCKED;
+    return ICONS.LOCKED;
+  }
+
+  // Bluetooth
+  if (/bluetooth|^bt$/.test(key)) {
+    if (propObj && propObj.boolean && propObj.boolean.value === false) return ICONS.BT_OFF;
+    if (/off|disc/.test(val)) return ICONS.BT_OFF;
+    return ICONS.BT_ON;
+  }
+
+  // Steps & heart rate
+  if (/step/.test(key)) return ICONS.STEPS;
+  if (/heart|bpm|\bhr\b/.test(key)) {
+    return (val === '' || val === '—' || val === '--') ? ICONS.HR_IDLE : ICONS.HR_ACTIVE;
+  }
+
+  // Calendar
+  if (cat === 'calendar' || /cal|event|start/.test(key)) return ICONS.CALENDAR;
+
+  // Music play / pause
+  if (cat === 'music' || /track|playing|artist|music/.test(key)) {
+    var plObj = props.playing || null;
+    if (plObj && plObj.boolean && plObj.boolean.value === false) return ICONS.MUSIC_PAUSE;
+    if (/pause|stop/.test(val)) return ICONS.MUSIC_PAUSE;
+    return ICONS.MUSIC_PLAY;
+  }
+
+  // Finance / trends
+  if (cat === 'finance' || /price|stock|change/.test(key)) {
+    var num = propObj && propObj.numericValue && propObj.numericValue.value;
+    if ((typeof num === 'number' && num < 0) || /^-/.test(val)) return ICONS.TREND_DOWN;
+    if ((typeof num === 'number' && num > 0) || /^\+/.test(val)) return ICONS.TREND_UP;
+  }
+
+  // Generic booleans / climate / lights / switches
+  if ((propObj && propObj.boolean && propObj.boolean.value != null) ||
+      /clim|light|power|switch|\bon\b/.test(key)) {
+    if (propObj && propObj.boolean && propObj.boolean.value === true) return ICONS.STATE_ON;
+    if (propObj && propObj.boolean && propObj.boolean.value === false) return ICONS.STATE_OFF;
+    if (/^on\b|true|active|heat|cool/.test(val)) return ICONS.STATE_ON;
+    if (/^off\b|false|idle/.test(val)) return ICONS.STATE_OFF;
+  }
+
+  return ICONS.NONE;
+}
+
 var activeSubs = [];
 var msgQueue = [];
 var msgSending = false;
@@ -461,7 +569,8 @@ function sendSlotToWatch(idx, data) {
     SLOT_LABEL: String(data.label || 'PLG').slice(0, 11),
     SLOT_VALUE: String(data.value || '—').slice(0, 27),
     SLOT_PCT: (data.pct != null && data.pct >= 0) ? Math.min(100, Math.round(data.pct)) : -1,
-    SLOT_EXPIRES: data.expiresAt || 0
+    SLOT_EXPIRES: data.expiresAt || 0,
+    SLOT_ICON: data.iconId || 0
   });
 }
 
@@ -490,6 +599,8 @@ function subscribeSlotSource(idx, category, item, property, customLabel, instanc
       var shaped = extractPluginShape(inst, property, st);
       if (!shaped) return;
       if (customLabel) shaped.label = customLabel;
+      var propObj = (inst && inst.properties && property) ? inst.properties[property] : null;
+      shaped.iconId = inferSlotIcon(category, item, property, inst, shaped.value, shaped.pct, propObj);
       shaped.expiresAt = (env && env.validUntilMs) ? Math.floor(env.validUntilMs / 1000) : 0;
       sendSlotToWatch(idx, shaped);
     },
@@ -498,7 +609,18 @@ function subscribeSlotSource(idx, category, item, property, customLabel, instanc
     }
   };
   if (property && st !== 1) {
-    req.properties = ['name', property];
+    var reqProps = ['name', property];
+    if (category === 'weather' && reqProps.indexOf('condition') === -1) {
+      reqProps.push('condition');
+    }
+    if ((/batt/.test(property) || category === 'phone')) {
+      if (declaredShapes(plugins, category, item, 'charging').length) reqProps.push('charging');
+      if (declaredShapes(plugins, category, item, 'is_charging').length) reqProps.push('is_charging');
+    }
+    if (category === 'music' && declaredShapes(plugins, category, item, 'playing').length) {
+      reqProps.push('playing');
+    }
+    req.properties = reqProps;
   }
   if (wantsIcon) {
     req.iconPixelSize = { w: iconSize, h: iconSize };
@@ -721,6 +843,8 @@ if (typeof Pebble !== 'undefined' && Pebble.addEventListener) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     SLOT_COUNT: SLOT_COUNT,
+    ICONS: ICONS,
+    inferSlotIcon: inferSlotIcon,
     getConfig: getConfig,
     saveConfig: saveConfig,
     bytesOf: bytesOf,

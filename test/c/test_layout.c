@@ -190,20 +190,21 @@ void test_fmt_date_and_steps(void) {
 }
 
 void test_resolve_slot_display_plugin_and_fallback(void) {
-  SlotData plugin = { .label = "EV", .value = "84%", .pct = 84, .expires_at = 2000 };
+  SlotData plugin = { .label = "EV", .value = "84%", .pct = 84, .icon_id = ICON_BAT_CHARGING, .expires_at = 2000 };
   SlotData out;
 
-  // Fresh plugin wins in auto mode
-  resolve_slot_display(0, SLOT_AUTO_PLUGIN, &plugin, 1500, 92, 6800, 68, 52, true, &out);
+  // Fresh plugin wins in auto mode and preserves state-aware icon_id
+  resolve_slot_display(0, SLOT_AUTO_PLUGIN, &plugin, 1500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_STRING("EV", out.label);
   TEST_ASSERT_EQUAL_STRING("84%", out.value);
   TEST_ASSERT_EQUAL_INT(84, out.pct);
   TEST_ASSERT_EQUAL_UINT8(0, out.is_image);
   TEST_ASSERT_EQUAL_UINT8(0, out.builtin_mode);
+  TEST_ASSERT_EQUAL_UINT8(ICON_BAT_CHARGING, out.icon_id);
 
   // Plugin with long 24-char text and 4-bpp bitmap icon is preserved
   SlotData wx = { .label = "WX", .value = "Partly cloudy", .pct = -1, .is_image = 1, .expires_at = 2000 };
-  resolve_slot_display(1, SLOT_AUTO_PLUGIN, &wx, 1500, 92, 6800, 68, 52, true, &out);
+  resolve_slot_display(1, SLOT_AUTO_PLUGIN, &wx, 1500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_STRING("WX", out.label);
   TEST_ASSERT_EQUAL_STRING("Partly cloudy", out.value);
   TEST_ASSERT_EQUAL_INT(-1, out.pct);
@@ -211,56 +212,74 @@ void test_resolve_slot_display_plugin_and_fallback(void) {
   TEST_ASSERT_EQUAL_UINT8(0, out.builtin_mode);
 
   // Expired plugin gracefully falls back to built-in default per slot index
-  resolve_slot_display(0, SLOT_AUTO_PLUGIN, &plugin, 2500, 92, 6800, 68, 52, true, &out);
+  resolve_slot_display(0, SLOT_AUTO_PLUGIN, &plugin, 2500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_STRING("BAT", out.label);
   TEST_ASSERT_EQUAL_STRING("92%", out.value);
   TEST_ASSERT_EQUAL_INT(92, out.pct);
   TEST_ASSERT_EQUAL_UINT8(SLOT_WATCH_BAT, out.builtin_mode);
+  TEST_ASSERT_EQUAL_UINT8(ICON_BAT, out.icon_id);
 
-  resolve_slot_display(1, SLOT_AUTO_PLUGIN, NULL, 2500, 92, 6800, 68, 52, true, &out);
+  // Charging watch battery selects ICON_BAT_CHARGING
+  resolve_slot_display(0, SLOT_WATCH_BAT, NULL, 2500, 92, true, 6800, 68, 52, true, &out);
+  TEST_ASSERT_EQUAL_UINT8(ICON_BAT_CHARGING, out.icon_id);
+
+  resolve_slot_display(1, SLOT_AUTO_PLUGIN, NULL, 2500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_STRING("STP", out.label);
   TEST_ASSERT_EQUAL_STRING("6.8k", out.value);
   TEST_ASSERT_EQUAL_UINT8(SLOT_STEPS, out.builtin_mode);
+  TEST_ASSERT_EQUAL_UINT8(ICON_STEPS, out.icon_id);
 
-  resolve_slot_display(2, SLOT_AUTO_PLUGIN, NULL, 2500, 92, 6800, 68, 52, true, &out);
+  resolve_slot_display(2, SLOT_AUTO_PLUGIN, NULL, 2500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_STRING("WK", out.label);
   TEST_ASSERT_EQUAL_STRING("W52", out.value);
   TEST_ASSERT_EQUAL_UINT8(SLOT_WEEK, out.builtin_mode);
+  TEST_ASSERT_EQUAL_UINT8(ICON_CALENDAR, out.icon_id);
 
-  // Page 2 (slots 3..5) offline auto fallbacks
-  resolve_slot_display(3, SLOT_AUTO_PLUGIN, NULL, 2500, 92, 6800, 68, 52, true, &out);
+  // Page 2 (slots 3..5) offline auto fallbacks with state-aware icons
+  resolve_slot_display(3, SLOT_AUTO_PLUGIN, NULL, 2500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_STRING("BPM", out.label);
   TEST_ASSERT_EQUAL_STRING("68", out.value);
   TEST_ASSERT_EQUAL_UINT8(SLOT_HR, out.builtin_mode);
+  TEST_ASSERT_EQUAL_UINT8(ICON_HR_ACTIVE, out.icon_id);
 
-  resolve_slot_display(4, SLOT_AUTO_PLUGIN, NULL, 2500, 92, 6800, 68, 52, false, &out);
+  resolve_slot_display(3, SLOT_HR, NULL, 2500, 92, false, 6800, -1, 52, true, &out);
+  TEST_ASSERT_EQUAL_UINT8(ICON_HR_IDLE, out.icon_id);
+
+  resolve_slot_display(4, SLOT_AUTO_PLUGIN, NULL, 2500, 92, false, 6800, 68, 52, false, &out);
   TEST_ASSERT_EQUAL_STRING("BT", out.label);
   TEST_ASSERT_EQUAL_STRING("OFF", out.value);
   TEST_ASSERT_EQUAL_UINT8(SLOT_BT, out.builtin_mode);
+  TEST_ASSERT_EQUAL_UINT8(ICON_BT_OFF, out.icon_id);
 
-  resolve_slot_display(5, SLOT_AUTO_PLUGIN, NULL, 2500, 92, 6800, 68, 52, true, &out);
+  resolve_slot_display(4, SLOT_BT, NULL, 2500, 92, false, 6800, 68, 52, true, &out);
+  TEST_ASSERT_EQUAL_UINT8(ICON_BT_ON, out.icon_id);
+
+  resolve_slot_display(5, SLOT_AUTO_PLUGIN, NULL, 2500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_STRING("BAT", out.label);
   TEST_ASSERT_EQUAL_STRING("92%", out.value);
   TEST_ASSERT_EQUAL_UINT8(SLOT_WATCH_BAT, out.builtin_mode);
+  TEST_ASSERT_EQUAL_UINT8(ICON_BAT, out.icon_id);
 
   // Page 2 fresh plugin data overrides fallback
-  resolve_slot_display(3, SLOT_AUTO_PLUGIN, &wx, 1500, 92, 6800, 68, 52, true, &out);
+  resolve_slot_display(3, SLOT_AUTO_PLUGIN, &wx, 1500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_STRING("WX", out.label);
   TEST_ASSERT_EQUAL_STRING("Partly cloudy", out.value);
   TEST_ASSERT_EQUAL_UINT8(1, out.is_image);
   TEST_ASSERT_EQUAL_UINT8(0, out.builtin_mode);
 
   // Explicit built-in modes ignore plugin payload
-  resolve_slot_display(0, SLOT_HR, &plugin, 1500, 92, 6800, 68, 52, true, &out);
+  resolve_slot_display(0, SLOT_HR, &plugin, 1500, 92, false, 6800, 68, 52, true, &out);
   TEST_ASSERT_EQUAL_STRING("BPM", out.label);
   TEST_ASSERT_EQUAL_STRING("68", out.value);
   TEST_ASSERT_EQUAL_UINT8(SLOT_HR, out.builtin_mode);
+  TEST_ASSERT_EQUAL_UINT8(ICON_HR_ACTIVE, out.icon_id);
 
-  resolve_slot_display(0, SLOT_BT, &plugin, 1500, 92, 6800, 68, 52, false, &out);
+  resolve_slot_display(0, SLOT_BT, &plugin, 1500, 92, false, 6800, 68, 52, false, &out);
   TEST_ASSERT_EQUAL_STRING("BT", out.label);
   TEST_ASSERT_EQUAL_STRING("OFF", out.value);
   TEST_ASSERT_EQUAL_INT(0, out.pct);
   TEST_ASSERT_EQUAL_UINT8(SLOT_BT, out.builtin_mode);
+  TEST_ASSERT_EQUAL_UINT8(ICON_BT_OFF, out.icon_id);
 }
 
 int main(void) {
