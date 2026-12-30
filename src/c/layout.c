@@ -112,7 +112,7 @@ FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayo
   g.quick_view = (uh < h - 24);
 
   bool compact = (w <= 160);
-  int side_pad = is_round ? (w * 105) / 1000 : (compact ? 4 : 6);
+  int side_pad = is_round ? (w * 135) / 1000 : (compact ? 4 : 6);
 
   if (g.quick_view) {
     int date_y = is_round ? (uh * 16) / 100 : (uh * 10) / 100;
@@ -132,7 +132,7 @@ FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayo
                             (int16_t)(w - side_pad * 2), (int16_t)date_h };
 
   // Bottom 3 complication slots
-  int gap = is_round ? (w >= 240 ? 8 : 5) : (compact ? 3 : 4);
+  int gap = is_round ? (w >= 240 ? 6 : 4) : (compact ? 3 : 4);
   int avail_w = w - side_pad * 2;
   int slot_w = (avail_w - gap * 2) / 3;
   if (layout == LAYOUT_HAIRLINE) {
@@ -167,7 +167,7 @@ FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayo
     int y = slot_y;
     if (is_round && layout != LAYOUT_HAIRLINE) {
       // Gently tuck outer slots upward to stay clear of the circular glass bezel
-      y = slot_y + (i == 1 ? (w >= 240 ? 5 : 3) : -(w >= 240 ? 6 : 4));
+      y = slot_y + (i == 1 ? (w >= 240 ? 5 : 3) : -(w >= 240 ? 9 : 7));
     }
     g.slots[i] = (FaceRect){ (int16_t)(start_x + i * (slot_w + gap)),
                              (int16_t)y,

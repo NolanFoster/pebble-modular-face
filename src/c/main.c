@@ -232,7 +232,7 @@ static void save_state(void) {
   persist_write_data(PERSIST_KEY_PAGE1, &s_plugin_slots[PAGE1_SLOT_COUNT], sizeof(SlotData) * PAGE2_SLOT_COUNT);
 }
 
-static void load_state(void) {
+static __attribute__((noinline)) void load_state(void) {
   memset(s_plugin_slots, 0, sizeof(s_plugin_slots));
   for (int i = 0; i < SLOT_COUNT; i++) s_plugin_slots[i].pct = -1;
 
@@ -254,13 +254,14 @@ static void load_state(void) {
       s_slot_styles[i] = clamp_enum(pc.slot_styles[i], SLOT_STYLE_MAX, SLOT_STYLE_AUTO);
     }
 
-    SlotData page1_buf[PAGE1_SLOT_COUNT];
-    if (persist_read_data(PERSIST_KEY_PAGE0, page1_buf, sizeof(page1_buf)) == (int)sizeof(page1_buf)) {
-      memcpy(&s_plugin_slots[0], page1_buf, sizeof(page1_buf));
+    SlotData page_buf[PAGE1_SLOT_COUNT];
+    if (persist_read_data(PERSIST_KEY_PAGE0, page_buf, sizeof(SlotData) * PAGE1_SLOT_COUNT) ==
+        (int)(sizeof(SlotData) * PAGE1_SLOT_COUNT)) {
+      memcpy(&s_plugin_slots[0], page_buf, sizeof(SlotData) * PAGE1_SLOT_COUNT);
     }
-    SlotData page2_buf[PAGE2_SLOT_COUNT];
-    if (persist_read_data(PERSIST_KEY_PAGE1, page2_buf, sizeof(page2_buf)) == (int)sizeof(page2_buf)) {
-      memcpy(&s_plugin_slots[PAGE1_SLOT_COUNT], page2_buf, sizeof(page2_buf));
+    if (persist_read_data(PERSIST_KEY_PAGE1, page_buf, sizeof(SlotData) * PAGE2_SLOT_COUNT) ==
+        (int)(sizeof(SlotData) * PAGE2_SLOT_COUNT)) {
+      memcpy(&s_plugin_slots[PAGE1_SLOT_COUNT], page_buf, sizeof(SlotData) * PAGE2_SLOT_COUNT);
     }
     for (int i = 0; i < SLOT_COUNT; i++) {
       s_plugin_slots[i].label[sizeof(s_plugin_slots[i].label) - 1] = '\0';
@@ -652,15 +653,16 @@ static void draw_adaptive_value(GContext *ctx, GRect box, const char *text, GCol
   if (!text || text[0] == '\0') return;
   graphics_context_set_text_color(ctx, fg);
 
-  const char *ladder[3];
-  int count = 0;
-  if (!compact) ladder[count++] = FONT_KEY_GOTHIC_18_BOLD;
-  ladder[count++] = FONT_KEY_GOTHIC_14_BOLD;
-  ladder[count++] = FONT_KEY_GOTHIC_14;
+  static const char *const LADDER_FULL[3] = {
+    FONT_KEY_GOTHIC_18_BOLD,
+    FONT_KEY_GOTHIC_14_BOLD,
+    FONT_KEY_GOTHIC_14
+  };
+  int start = compact ? 1 : 0;
 
   // Try single-line fit from largest crisp font downward
-  for (int i = 0; i < count; i++) {
-    GFont f = fonts_get_system_font(ladder[i]);
+  for (int i = start; i < 3; i++) {
+    GFont f = fonts_get_system_font(LADDER_FULL[i]);
     GSize sz = graphics_text_layout_get_content_size(
       text, f, GRect(0, 0, 220, 40), GTextOverflowModeFill, GTextAlignmentCenter);
     if (sz.w <= box.size.w) {
@@ -687,7 +689,7 @@ static void draw_adaptive_value(GContext *ctx, GRect box, const char *text, GCol
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
-static void draw_slot_bento(GContext *ctx, int idx, FaceRect r, const SlotData *sd,
+static __attribute__((noinline)) void draw_slot_bento(GContext *ctx, int idx, FaceRect r, const SlotData *sd,
                             SlotStyle style, const ThemePalette *pal, GColor accent, bool compact) {
   GRect box = GRect(r.x, r.y, r.w, r.h);
   int rad = compact ? 6 : 9;
@@ -768,7 +770,7 @@ static void draw_slot_bento(GContext *ctx, int idx, FaceRect r, const SlotData *
   }
 }
 
-static void draw_slot_circular(GContext *ctx, int idx, FaceRect r, const SlotData *sd,
+static __attribute__((noinline)) void draw_slot_circular(GContext *ctx, int idx, FaceRect r, const SlotData *sd,
                                SlotStyle style, const ThemePalette *pal, GColor accent, bool compact) {
   (void)compact;
   int diam = r.w;
@@ -818,7 +820,7 @@ static void draw_slot_circular(GContext *ctx, int idx, FaceRect r, const SlotDat
   }
 }
 
-static void draw_slot_hairline(GContext *ctx, int slot_idx, int col, FaceRect r, const SlotData *sd,
+static __attribute__((noinline)) void draw_slot_hairline(GContext *ctx, int slot_idx, int col, FaceRect r, const SlotData *sd,
                                SlotStyle style, const ThemePalette *pal, GColor accent, bool compact) {
   if (col > 0) {
     graphics_context_set_fill_color(ctx, pal->rule);
@@ -888,21 +890,25 @@ static void draw_top_date(GContext *ctx, int w, bool is_round,
 }
 
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
+  static FaceGeometry s_geo;
+  static SlotData     s_draw_sd;
+  static ThemePalette s_pal;
+
   GRect full = layer_get_bounds(layer);
   GRect unob = layer_get_unobstructed_bounds(layer);
   const bool is_round = PBL_IF_ROUND_ELSE(true, false);
   const bool compact = (full.size.w <= 160);
-  const ThemePalette pal = get_palette((FaceTheme)s_theme);
+  s_pal = get_palette((FaceTheme)s_theme);
 
-  graphics_context_set_fill_color(ctx, pal.bg);
+  graphics_context_set_fill_color(ctx, s_pal.bg);
   graphics_fill_rect(ctx, full, 0, GCornerNone);
 
-  FaceGeometry geo = compute_face_geometry(
+  s_geo = compute_face_geometry(
     full.size.w, full.size.h, unob.size.h, is_round, (FaceLayout)s_layout);
 
   // Decorative subtle ring on round displays
 #if defined(PBL_ROUND) && defined(PBL_COLOR)
-  graphics_context_set_fill_color(ctx, pal.track);
+  graphics_context_set_fill_color(ctx, s_pal.track);
   graphics_fill_radial(ctx, grect_inset(full, GEdgeInsets(3)), GOvalScaleModeFitCircle, 1, 0, TRIG_MAX_ANGLE);
 #endif
 
@@ -916,40 +922,40 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   snprintf(mm, sizeof(mm), "%02d", s_now.tm_min);
 
   // 1. Top Date (shared across all 3 pages)
-  draw_top_date(ctx, full.size.w, is_round, &geo, &pal);
+  draw_top_date(ctx, full.size.w, is_round, &s_geo, &s_pal);
 
   // Page 3: Full-screen natively anti-aliased tall Antonio clock
-  if (!geo.quick_view && s_page == PAGE_FULL_CLOCK) {
+  if (!s_geo.quick_view && s_page == PAGE_FULL_CLOCK) {
     FullClockGeometry fg = compute_full_clock_geometry(full.size.w, full.size.h, is_round);
     int full_cy = (fg.band_top + fg.band_bot) / 2;
-    draw_aa_time(ctx, full.size.w, full.size.h, full_cy, &ANTONIO_AA_FULL, hh, mm, &pal);
+    draw_aa_time(ctx, full.size.w, full.size.h, full_cy, &ANTONIO_AA_FULL, hh, mm, &s_pal);
     if (paging_enabled()) {
-      draw_page_indicator(ctx, full.size.w / 2, fg.indicator_y, s_page, &pal);
+      draw_page_indicator(ctx, full.size.w / 2, fg.indicator_y, s_page, &s_pal);
     }
     return;
   }
 
   // 2. Middle Anti-Aliased Extra-Tall Antonio Time
-  int time_cy = geo.time_y + geo.time_h / 2;
-  draw_aa_time(ctx, full.size.w, full.size.h, time_cy, &ANTONIO_AA_NORMAL, hh, mm, &pal);
+  int time_cy = s_geo.time_y + s_geo.time_h / 2;
+  draw_aa_time(ctx, full.size.w, full.size.h, time_cy, &ANTONIO_AA_NORMAL, hh, mm, &s_pal);
 
-  if (geo.quick_view) return;
+  if (s_geo.quick_view) return;
 
   // Subtle page indicator (when paging is enabled) or accent bar
   if (s_layout == LAYOUT_HAIRLINE) {
     int pad = is_round ? 22 : (compact ? 6 : 8);
-    graphics_context_set_fill_color(ctx, pal.rule);
-    graphics_fill_rect(ctx, GRect(pad, geo.rule_y, full.size.w - pad * 2, 1), 0, GCornerNone);
+    graphics_context_set_fill_color(ctx, s_pal.rule);
+    graphics_fill_rect(ctx, GRect(pad, s_geo.rule_y, full.size.w - pad * 2, 1), 0, GCornerNone);
     if (paging_enabled()) {
-      draw_page_indicator(ctx, full.size.w / 2, geo.rule_y - 6, s_page, &pal);
+      draw_page_indicator(ctx, full.size.w / 2, s_geo.rule_y - 6, s_page, &s_pal);
     }
   } else if (paging_enabled()) {
-    int ind_y = (s_page == PAGE_SLOTS_2) ? (geo.page2_slots[0].y - 6) : (geo.slots[1].y - 6);
-    draw_page_indicator(ctx, full.size.w / 2, ind_y, s_page, &pal);
+    int ind_y = (s_page == PAGE_SLOTS_2) ? (s_geo.page2_slots[0].y - 6) : (s_geo.slots[1].y - 6);
+    draw_page_indicator(ctx, full.size.w / 2, ind_y, s_page, &s_pal);
   } else if (s_layout == LAYOUT_BENTO) {
     int bw = full.size.w / 6;
-    graphics_context_set_fill_color(ctx, pal.date);
-    graphics_fill_rect(ctx, GRect((full.size.w - bw) / 2, geo.slots[1].y - 6, bw, 2), 0, GCornerNone);
+    graphics_context_set_fill_color(ctx, s_pal.date);
+    graphics_fill_rect(ctx, GRect((full.size.w - bw) / 2, s_geo.slots[1].y - 6, bw, 2), 0, GCornerNone);
   }
 
   // 3. Bottom Complication Slots (active page: 3 on Page 1, 2 centered on Page 2)
@@ -958,19 +964,18 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   uint8_t slot_page = (s_page < 2) ? s_page : 0;
   int page_count = (slot_page == 0) ? PAGE1_SLOT_COUNT : PAGE2_SLOT_COUNT;
   int base_idx   = (slot_page == 0) ? 0 : PAGE1_SLOT_COUNT;
-  const FaceRect *slot_rects = (slot_page == 0) ? geo.slots : geo.page2_slots;
+  const FaceRect *slot_rects = (slot_page == 0) ? s_geo.slots : s_geo.page2_slots;
   for (int i = 0; i < page_count; i++) {
     int slot_idx = base_idx + i;
-    SlotData sd;
     resolve_slot_display(slot_idx, (SlotMode)s_slot_modes[slot_idx], &s_plugin_slots[slot_idx],
                          now_epoch, s_battery, s_battery_charging, s_steps, s_hr, week_num,
-                         s_bt_connected, &sd);
+                         s_bt_connected, &s_draw_sd);
     if (s_layout == LAYOUT_BENTO) {
-      draw_slot_bento(ctx, slot_idx, slot_rects[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
+      draw_slot_bento(ctx, slot_idx, slot_rects[i], &s_draw_sd, (SlotStyle)s_slot_styles[slot_idx], &s_pal, s_pal.accents[i], compact);
     } else if (s_layout == LAYOUT_CIRCULAR) {
-      draw_slot_circular(ctx, slot_idx, slot_rects[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
+      draw_slot_circular(ctx, slot_idx, slot_rects[i], &s_draw_sd, (SlotStyle)s_slot_styles[slot_idx], &s_pal, s_pal.accents[i], compact);
     } else {
-      draw_slot_hairline(ctx, slot_idx, i, slot_rects[i], &sd, (SlotStyle)s_slot_styles[slot_idx], &pal, pal.accents[i], compact);
+      draw_slot_hairline(ctx, slot_idx, i, slot_rects[i], &s_draw_sd, (SlotStyle)s_slot_styles[slot_idx], &s_pal, s_pal.accents[i], compact);
     }
   }
 }
@@ -1231,7 +1236,7 @@ static void window_unload(Window *w) {
   for (int i = 0; i < SLOT_COUNT; i++) clear_slot_bitmap(i);
 }
 
-static void init(void) {
+static __attribute__((noinline)) void init(void) {
   load_state();
   time_t now = time(NULL);
   s_now = *localtime(&now);
