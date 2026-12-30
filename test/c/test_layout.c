@@ -31,33 +31,43 @@ void test_next_flick_page(void) {
 }
 
 void test_compute_full_clock_geometry(void) {
-  // Basalt/Diorite/Flint (144x168 rect, font 80)
-  FullClockGeometry ba = compute_full_clock_geometry(144, 168, false, 80);
-  TEST_ASSERT_TRUE(ba.hour_cy > 0);
-  TEST_ASSERT_TRUE(ba.min_cy > ba.hour_cy);
-  TEST_ASSERT_TRUE(ba.min_cy - ba.hour_cy >= 74);
-  TEST_ASSERT_TRUE(ba.min_cy < ba.indicator_y);
+  // Basalt/Diorite/Flint (144x168 rect)
+  FullClockGeometry ba = compute_full_clock_geometry(144, 168, false);
+  TEST_ASSERT_TRUE(ba.digit_w >= 55);
+  TEST_ASSERT_TRUE(ba.digit_h >= 68);
+  TEST_ASSERT_TRUE(ba.stroke >= 12);
+  TEST_ASSERT_TRUE(ba.digit_w * 2 + ba.gap_x < 144);
+  TEST_ASSERT_TRUE(ba.top_y > 0);
+  TEST_ASSERT_TRUE(ba.top_y + ba.digit_h * 2 + ba.gap_y < ba.indicator_y);
   TEST_ASSERT_TRUE(ba.indicator_y < 168);
 
-  // Chalk (180x180 round, font 76)
-  FullClockGeometry ch = compute_full_clock_geometry(180, 180, true, 76);
-  TEST_ASSERT_TRUE(ch.hour_cy > 0);
-  TEST_ASSERT_TRUE(ch.min_cy - ch.hour_cy >= 70);
-  TEST_ASSERT_TRUE(ch.min_cy < ch.indicator_y);
+  // Chalk (180x180 round)
+  FullClockGeometry ch = compute_full_clock_geometry(180, 180, true);
+  TEST_ASSERT_TRUE(ch.digit_w >= 45);
+  TEST_ASSERT_TRUE(ch.digit_h >= 60);
+  TEST_ASSERT_TRUE(ch.digit_w * 2 + ch.gap_x < 120);
+  TEST_ASSERT_TRUE(ch.top_y >= 15);
+  TEST_ASSERT_TRUE(ch.top_y + ch.digit_h * 2 + ch.gap_y < ch.indicator_y);
   TEST_ASSERT_TRUE(ch.indicator_y < 180);
 
-  // Emery (200x228 rect, font 112)
-  FullClockGeometry em = compute_full_clock_geometry(200, 228, false, 112);
-  TEST_ASSERT_TRUE(em.hour_cy > 0);
-  TEST_ASSERT_TRUE(em.min_cy - em.hour_cy >= 104);
-  TEST_ASSERT_TRUE(em.min_cy < em.indicator_y);
+  // Emery (200x228 rect)
+  FullClockGeometry em = compute_full_clock_geometry(200, 228, false);
+  TEST_ASSERT_TRUE(em.digit_w >= 80);
+  TEST_ASSERT_TRUE(em.digit_h >= 96);
+  TEST_ASSERT_TRUE(em.stroke >= 18);
+  TEST_ASSERT_TRUE(em.digit_w * 2 + em.gap_x < 200);
+  TEST_ASSERT_TRUE(em.top_y > 0);
+  TEST_ASSERT_TRUE(em.top_y + em.digit_h * 2 + em.gap_y < em.indicator_y);
   TEST_ASSERT_TRUE(em.indicator_y < 228);
 
-  // Gabbro (260x260 round, font 116)
-  FullClockGeometry gb = compute_full_clock_geometry(260, 260, true, 116);
-  TEST_ASSERT_TRUE(gb.hour_cy > 0);
-  TEST_ASSERT_TRUE(gb.min_cy - gb.hour_cy >= 108);
-  TEST_ASSERT_TRUE(gb.min_cy < gb.indicator_y);
+  // Gabbro (260x260 round)
+  FullClockGeometry gb = compute_full_clock_geometry(260, 260, true);
+  TEST_ASSERT_TRUE(gb.digit_w >= 65);
+  TEST_ASSERT_TRUE(gb.digit_h >= 85);
+  TEST_ASSERT_TRUE(gb.stroke >= 16);
+  TEST_ASSERT_TRUE(gb.digit_w * 2 + gb.gap_x < 165);
+  TEST_ASSERT_TRUE(gb.top_y >= 25);
+  TEST_ASSERT_TRUE(gb.top_y + gb.digit_h * 2 + gb.gap_y < gb.indicator_y);
   TEST_ASSERT_TRUE(gb.indicator_y < 260);
 }
 

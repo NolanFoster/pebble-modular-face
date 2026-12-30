@@ -104,23 +104,39 @@ FaceGeometry compute_face_geometry(int w, int h, int uh, bool is_round, FaceLayo
   return g;
 }
 
-FullClockGeometry compute_full_clock_geometry(int w, int h, bool is_round, int line_h) {
-  (void)w;
+FullClockGeometry compute_full_clock_geometry(int w, int h, bool is_round) {
   FullClockGeometry fg;
   memset(&fg, 0, sizeof(fg));
-  if (line_h <= 0) line_h = 64;
 
   int indicator_y = is_round ? (h - 12) : (h - 7);
   int usable_top = is_round ? 10 : 6;
   int usable_bot = indicator_y - 4;
-  int block_cy = (usable_top + usable_bot) / 2;
+  int box_w = is_round ? ((w * 57) / 100) : (w - (w >= 180 ? 20 : 16));
+  int box_h = is_round ? ((h * 73) / 100) : (usable_bot - 8);
+  if (box_w < 40) box_w = 40;
+  if (box_h < 40) box_h = 40;
 
-  int vis_h = (line_h * 88) / 100;
-  int gap = (vis_h >= 90) ? 8 : 6;
-  int half_step = (vis_h + gap) / 2;
+  int gap_x = box_w / 12;
+  if (gap_x < 8) gap_x = 8;
+  int gap_y = box_h / 18;
+  if (gap_y < 6) gap_y = 6;
 
-  fg.hour_cy = (int16_t)(block_cy - half_step);
-  fg.min_cy = (int16_t)(block_cy + half_step);
+  int dw = (box_w - gap_x) / 2;
+  int dh = (box_h - gap_y) / 2;
+  int min_dim = (dw < dh) ? dw : dh;
+  int stroke = min_dim / 4;
+  if (stroke < 10) stroke = 10;
+
+  int total_h = dh * 2 + gap_y;
+  int top_y = usable_top + ((usable_bot - usable_top) - total_h) / 2;
+  if (top_y < 2) top_y = 2;
+
+  fg.digit_w = (int16_t)dw;
+  fg.digit_h = (int16_t)dh;
+  fg.gap_x = (int16_t)gap_x;
+  fg.gap_y = (int16_t)gap_y;
+  fg.stroke = (int16_t)stroke;
+  fg.top_y = (int16_t)top_y;
   fg.indicator_y = (int16_t)indicator_y;
   return fg;
 }

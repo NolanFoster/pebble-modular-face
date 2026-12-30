@@ -24,7 +24,6 @@ _Static_assert(sizeof(SlotData) * SLOTS_PER_PAGE <= PERSIST_DATA_MAX_LENGTH, "Sl
 static Window   *s_window;
 static Layer    *s_canvas;
 static GFont     s_time_font;
-static GFont     s_full_time_font;
 static GBitmap  *s_slot_bitmaps[SLOT_COUNT];
 static uint8_t   s_slot_mono[SLOT_COUNT];
 
@@ -523,27 +522,120 @@ static void draw_page_indicator(GContext *ctx, int cx, int y, uint8_t page, cons
   }
 }
 
+static void fill_rrect(GContext *ctx, int x, int y, int w, int h, int r,
+                       GCornerMask mask, GColor col) {
+  if (w <= 0 || h <= 0) return;
+  if (r < 0) r = 0;
+  if (r > w / 2) r = w / 2;
+  if (r > h / 2) r = h / 2;
+  graphics_context_set_fill_color(ctx, col);
+  graphics_fill_rect(ctx, GRect(x, y, w, h), (uint16_t)r, mask);
+}
+
+static void draw_big_digit(GContext *ctx, int x, int y, int w, int h, int t,
+                           char ch, GColor fg, GColor bg) {
+  int r_out = (t * 85) / 100;
+  if (r_out < 4) r_out = 4;
+  int r_in = r_out - t / 2;
+  if (r_in < 2) r_in = 2;
+  int r_cap = t / 3;
+  if (r_cap < 2) r_cap = 2;
+
+  int mid_y = y + (h - t) / 2;
+  int top_h = mid_y + t - y;
+  int bot_y = mid_y;
+  int bot_h = y + h - bot_y;
+
+  switch (ch) {
+    case '0':
+      fill_rrect(ctx, x, y, w, h, r_out, GCornersAll, fg);
+      fill_rrect(ctx, x + t, y + t, w - 2 * t, h - 2 * t, r_in, GCornersAll, bg);
+      break;
+    case '1': {
+      int sx = x + (w - t) / 2 + t / 4;
+      int flag_w = t + t / 2;
+      fill_rrect(ctx, sx, y, t, h, r_cap, GCornersAll, fg);
+      fill_rrect(ctx, sx - flag_w + r_cap, y, flag_w, t, r_cap, GCornersLeft, fg);
+      break;
+    }
+    case '2':
+      fill_rrect(ctx, x, y, w, top_h, r_out, GCornersRight, fg);
+      fill_rrect(ctx, x, y, w, t, r_cap, GCornerTopLeft, fg);
+      fill_rrect(ctx, x, y + t, w - t, top_h - 2 * t, r_in, GCornersRight, bg);
+      fill_rrect(ctx, x, bot_y, w, bot_h, r_out, GCornersLeft, fg);
+      fill_rrect(ctx, x, y + h - t, w, t, r_cap, GCornerBottomRight, fg);
+      fill_rrect(ctx, x + t, bot_y + t, w - t, bot_h - 2 * t, r_in, GCornersLeft, bg);
+      break;
+    case '3':
+      fill_rrect(ctx, x, y, w, top_h, r_out, GCornersRight, fg);
+      fill_rrect(ctx, x, y + t, w - t, top_h - 2 * t, r_in, GCornersRight, bg);
+      fill_rrect(ctx, x, bot_y, w, bot_h, r_out, GCornersRight, fg);
+      fill_rrect(ctx, x, bot_y + t, w - t, bot_h - 2 * t, r_in, GCornersRight, bg);
+      fill_rrect(ctx, x, y, t, t, r_cap, GCornersLeft, fg);
+      fill_rrect(ctx, x + t / 2, mid_y, t, t, r_cap, GCornersLeft, fg);
+      fill_rrect(ctx, x, y + h - t, t, t, r_cap, GCornersLeft, fg);
+      break;
+    case '4':
+      fill_rrect(ctx, x, y, t, top_h, r_cap, (GCornerMask)(GCornersTop | GCornerBottomLeft), fg);
+      fill_rrect(ctx, x, mid_y, w, t, r_cap, GCornerBottomLeft, fg);
+      fill_rrect(ctx, x + w - t, y, t, h, r_cap, GCornersAll, fg);
+      break;
+    case '5':
+      fill_rrect(ctx, x, y, w, t, r_cap, (GCornerMask)(GCornersTop | GCornerBottomRight), fg);
+      fill_rrect(ctx, x, y, t, top_h, r_cap, GCornersLeft, fg);
+      fill_rrect(ctx, x, bot_y, w, bot_h, r_out, (GCornerMask)(GCornersRight | GCornerBottomLeft), fg);
+      fill_rrect(ctx, x, bot_y + t, w - t, bot_h - 2 * t, r_in, GCornersRight, bg);
+      fill_rrect(ctx, x, y + h - t, t, t, r_cap, GCornersLeft, fg);
+      break;
+    case '6':
+      fill_rrect(ctx, x, y, w, h, r_out, GCornersAll, fg);
+      fill_rrect(ctx, x + t, y + t, w - 2 * t, top_h - 2 * t, r_in, GCornersLeft, bg);
+      fill_rrect(ctx, x + w - t, y + t, t, mid_y - (y + t), 0, GCornerNone, bg);
+      fill_rrect(ctx, x, bot_y, w, bot_h, r_out, (GCornerMask)(GCornersRight | GCornerBottomLeft), fg);
+      fill_rrect(ctx, x + t, bot_y + t, w - 2 * t, bot_h - 2 * t, r_in, GCornersAll, bg);
+      break;
+    case '7':
+      fill_rrect(ctx, x, y, w, t, r_cap, (GCornerMask)(GCornersLeft | GCornerTopRight), fg);
+      fill_rrect(ctx, x + w - t, y, t, h, r_cap, (GCornerMask)(GCornerTopRight | GCornersBottom), fg);
+      break;
+    case '8':
+      fill_rrect(ctx, x, y, w, top_h, r_out, GCornersAll, fg);
+      fill_rrect(ctx, x + t, y + t, w - 2 * t, top_h - 2 * t, r_in, GCornersAll, bg);
+      fill_rrect(ctx, x, bot_y, w, bot_h, r_out, GCornersAll, fg);
+      fill_rrect(ctx, x + t, bot_y + t, w - 2 * t, bot_h - 2 * t, r_in, GCornersAll, bg);
+      break;
+    case '9':
+      fill_rrect(ctx, x, y, w, h, r_out, GCornersAll, fg);
+      fill_rrect(ctx, x + t, bot_y + t, w - 2 * t, bot_h - 2 * t, r_in, GCornersRight, bg);
+      fill_rrect(ctx, x, bot_y + t, t, (y + h - t) - (bot_y + t), 0, GCornerNone, bg);
+      fill_rrect(ctx, x, y, w, top_h, r_out, (GCornerMask)(GCornersTop | GCornerBottomLeft), fg);
+      fill_rrect(ctx, x + t, y + t, w - 2 * t, top_h - 2 * t, r_in, GCornersAll, bg);
+      break;
+    default:
+      break;
+  }
+}
+
+static void draw_big_digit_row(GContext *ctx, int screen_w, int y,
+                               const FullClockGeometry *fg, const char *str,
+                               GColor col, GColor bg) {
+  int n = 0;
+  while (str[n] != '\0') n++;
+  if (n <= 0) return;
+  int row_w = n * fg->digit_w + (n - 1) * fg->gap_x;
+  int x0 = (screen_w - row_w) / 2;
+  for (int i = 0; i < n; i++) {
+    draw_big_digit(ctx, x0 + i * (fg->digit_w + fg->gap_x), y,
+                   fg->digit_w, fg->digit_h, fg->stroke, str[i], col, bg);
+  }
+}
+
 static void draw_full_screen_time(GContext *ctx, int w, int h, bool is_round,
-                                  GFont font, const char *hh, const char *mm,
+                                  const char *hh, const char *mm,
                                   const ThemePalette *pal) {
-  GSize sh = graphics_text_layout_get_content_size(
-    hh, font, GRect(0, 0, w, 200), GTextOverflowModeFill, GTextAlignmentLeft);
-  GSize sm = graphics_text_layout_get_content_size(
-    mm, font, GRect(0, 0, w, 200), GTextOverflowModeFill, GTextAlignmentLeft);
-
-  FullClockGeometry fg = compute_full_clock_geometry(w, h, is_round, sh.h);
-  int hx = (w - sh.w) / 2;
-  int hy = fg.hour_cy - sh.h / 2 - (sh.h / 10);
-  int mx = (w - sm.w) / 2;
-  int my = fg.min_cy - sm.h / 2 - (sm.h / 10);
-
-  graphics_context_set_text_color(ctx, pal->fg);
-  graphics_draw_text(ctx, hh, font, GRect(hx, hy, sh.w + 8, sh.h + 32),
-                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-
-  graphics_context_set_text_color(ctx, pal->date);
-  graphics_draw_text(ctx, mm, font, GRect(mx, my, sm.w + 8, sm.h + 32),
-                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+  FullClockGeometry fg = compute_full_clock_geometry(w, h, is_round);
+  draw_big_digit_row(ctx, w, fg.top_y, &fg, hh, pal->fg, pal->bg);
+  draw_big_digit_row(ctx, w, fg.top_y + fg.digit_h + fg.gap_y, &fg, mm, pal->date, pal->bg);
 
   if (s_flick_mode != FLICK_OFF) {
     draw_page_indicator(ctx, w / 2, fg.indicator_y, s_page, pal);
@@ -584,8 +676,7 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
       graphics_context_set_stroke_color(ctx, pal.date);
       graphics_draw_circle(ctx, GPoint(full.size.w - 10, 10), 3);
     }
-    draw_full_screen_time(ctx, full.size.w, full.size.h, is_round,
-                          s_full_time_font, hh, mm, &pal);
+    draw_full_screen_time(ctx, full.size.w, full.size.h, is_round, hh, mm, &pal);
     return;
   }
 
@@ -824,23 +915,10 @@ static uint32_t time_font_resource_id(void) {
 #endif
 }
 
-static uint32_t full_time_font_resource_id(void) {
-#if defined(PBL_PLATFORM_EMERY)
-  return RESOURCE_ID_FONT_TIME_FULL_112;
-#elif defined(PBL_PLATFORM_GABBRO)
-  return RESOURCE_ID_FONT_TIME_FULL_116;
-#elif defined(PBL_PLATFORM_CHALK)
-  return RESOURCE_ID_FONT_TIME_FULL_76;
-#else
-  return RESOURCE_ID_FONT_TIME_FULL_80;
-#endif
-}
-
 static void window_load(Window *w) {
   Layer *root = window_get_root_layer(w);
   GRect b = layer_get_bounds(root);
   s_time_font = fonts_load_custom_font(resource_get_handle(time_font_resource_id()));
-  s_full_time_font = fonts_load_custom_font(resource_get_handle(full_time_font_resource_id()));
   s_canvas = layer_create(b);
   layer_set_update_proc(s_canvas, canvas_update_proc);
   layer_add_child(root, s_canvas);
@@ -856,8 +934,6 @@ static void window_unload(Window *w) {
   s_canvas = NULL;
   fonts_unload_custom_font(s_time_font);
   s_time_font = NULL;
-  fonts_unload_custom_font(s_full_time_font);
-  s_full_time_font = NULL;
   for (int i = 0; i < SLOT_COUNT; i++) clear_slot_bitmap(i);
 }
 
